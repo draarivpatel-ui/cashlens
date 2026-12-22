@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="CashLens: Offline Cash-Flow Forecaster, Subscription Creep Detector & Compound Goal Simulator">
+  <meta name="theme-color" content="#0f766e">
+  <title>CashLens | Offline FinTech Intelligence</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230f766e'/%3E%3Cpath d='M10 20 L16 10 L22 20' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='22' r='2' fill='white'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+          <circle cx="16" cy="16" r="14" fill="currentColor" opacity="0.15"/>
+          <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M10 20 L16 10 L22 20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="16" cy="22" r="2" fill="currentColor"/>
+        </svg>
+        <div class="brand-text">
+          <h1>CashLens</h1>
+          <span class="tagline">Offline FinTech Intelligence</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="offline-badge" id="offlineBadge" title="Works fully offline">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 12.5A5.5 5.5 0 1 1 8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/></svg>
+          <span>100% Offline</span>
+        </span>
+        <button class="theme-toggle" id="themeToggle" aria-label="Toggle dark mode" title="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="1" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="23"/><line x1="1" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="23" y2="12"/><line x1="4.2" y1="4.2" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.8" y2="19.8"/><line x1="4.2" y1="19.8" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.8" y2="4.2"/></g></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="step-nav" id="stepNav" aria-label="Demo steps">
+    <div class="step-nav-inner">
+      <button class="step-btn active" data-step="1"><span class="step-num">1</span><span class="step-label">Data</span></button>
+      <button class="step-btn" data-step="2"><span class="step-num">2</span><span class="step-label">Subscriptions</span></button>
+      <button class="step-btn" data-step="3"><span class="step-num">3</span><span class="step-label">Cash Flow</span></button>
+      <button class="step-btn" data-step="4"><span class="step-num">4</span><span class="step-label">Debt Payoff</span></button>
+      <button class="step-btn" data-step="5"><span class="step-num">5</span><span class="step-label">Goals</span></button>
+      <button class="step-btn" data-step="6"><span class="step-num">6</span><span class="step-label">Export</span></button>
+    </div>
+  </nav>
+
+  <main class="main-content">
+    <!-- Step 1: Data Source -->
+    <section class="step-panel active" id="step1" aria-labelledby="step1-title">
+      <div class="panel-header">
+        <h2 id="step1-title">Choose Your Financial Data</h2>
+        <p class="panel-subtitle">Pick a realistic preset or upload your own bank CSV. Everything runs locally in your browser.</p>
+      </div>
+
+      <div class="preset-grid" id="presetGrid">
+        <!-- Preset cards injected by JS -->
+      </div>
+
+      <div class="upload-zone" id="uploadZone">
+        <div class="upload-inner">
+          <svg viewBox="0 0 24 24" width="48" height="48" aria-hidden="true" class="upload-icon"><path d="M12 16V4m0 0L7 9m5-5l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+          <h3>Upload Your Own CSV</h3>
+          <p>Drag and drop a bank or card statement, or click to browse.</p>
+          <p class="upload-hint">Expected columns: <code>date, description, amount</code> (category and type optional)</p>
+          <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden>
+          <div class="upload-actions">
+            <button class="btn btn-secondary" id="browseBtn">Browse Files</button>
+            <button class="btn btn-ghost" id="downloadTemplateBtn">Download Template</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="data-summary hidden" id="dataSummary">
+        <h3>Data Loaded</h3>
+        <div class="summary-grid" id="dataSummaryGrid"></div>
+        <button class="btn btn-primary" id="analyzeBtn">Analyze My Finances</button>
+      </div>
+    </section>
+
+    <!-- Step 2: Subscription Creep -->
+    <section class="step-panel" id="step2" aria-labelledby="step2-title">
+      <div class="panel-header">
+        <h2 id="step2-title">Subscription Creep Detector</h2>
+        <p class="panel-subtitle">Recurring charges, price hikes, duplicate billing, and fee leaks, all found automatically.</p>
+      </div>
+      <div id="step2Content"></div>
+    </section>
+
+    <!-- Step 3: Cash Flow Forecast -->
+    <section class="step-panel" id="step3" aria-labelledby="step3-title">
+      <div class="panel-header">
+        <h2 id="step3-title">12-Month Cash-Flow Forecast</h2>
+        <p class="panel-subtitle">Projected balance, minimum trough, and emergency fund runway.</p>
+      </div>
+      <div id="step3Content"></div>
+    </section>
+
+    <!-- Step 4: Debt Payoff -->
+    <section class="step-panel" id="step4" aria-labelledby="step4-title">
+      <div class="panel-header">
+        <h2 id="step4-title">Debt Payoff: Snowball vs Avalanche</h2>
+        <p class="panel-subtitle">See exactly which strategy saves more interest and time.</p>
+      </div>
+      <div id="step4Content"></div>
+    </section>
+
+    <!-- Step 5: Compound Goals -->
+    <section class="step-panel" id="step5" aria-labelledby="step5-title">
+      <div class="panel-header">
+        <h2 id="step5-title">Compound Goal Simulator</h2>
+        <p class="panel-subtitle">Real-return projections with inflation, HYSA vs index funds, and P10/P50/P90 confidence bands.</p>
+      </div>
+      <div id="step5Content"></div>
+    </section>
+
+    <!-- Step 6: Export -->
+    <section class="step-panel" id="step6" aria-labelledby="step6-title">
+      <div class="panel-header">
+        <h2 id="step6-title">Export Your Financial Summary</h2>
+        <p class="panel-subtitle">Download your complete analysis as CSV or JSON.</p>
+      </div>
+      <div id="step6Content"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>CashLens runs entirely in your browser. No data leaves your device. No accounts, no servers, no tracking.</p>
+    <p class="footer-meta">Global FinTech Innovation Challenge 2026 | Built with zero external dependencies</p>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

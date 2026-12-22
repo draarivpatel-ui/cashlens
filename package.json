@@ -1,0 +1,12 @@
+{
+  "name": "cashlens",
+  "version": "1.0.0",
+  "description": "Offline Cash-Flow Forecaster, Subscription Creep Detector & Compound Goal Simulator",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/",
+    "check": "node scripts/check.js"
+  },
+  "license": "MIT",
+  "author": "draarivpatel-ui <287273626+draarivpatel-ui@users.noreply.github.com>"
+}
