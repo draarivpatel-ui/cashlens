@@ -40,6 +40,7 @@ const state = {
   transactions: [],
   presetId: null,
   presetName: 'Custom CSV',
+  startingBalance: 3000,
   detection: null,
   forecast: null,
   categoryBreakdown: null,
@@ -185,7 +186,11 @@ function renderPresetCards() {
     const preview = getPreset(preset.id);
     const txns = preview.transactions;
     const avg = calculateAverages(txns);
-    const subCount = txns.filter(t => t.category === 'Subscription').length;
+    // Count unique subscription merchants, not individual transaction charges
+    const subMerchants = new Set(
+      txns.filter(t => t.category === 'Subscription').map(t => t.description)
+    );
+    const subCount = subMerchants.size;
 
     const card = el('button', 'preset-card');
     card.dataset.presetId = preset.id;
@@ -223,6 +228,8 @@ function selectPreset(presetId) {
   state.transactions = preset.transactions;
   state.presetId = presetId;
   state.presetName = preset.info.name;
+  state.startingBalance = preset.startingBalance;
+  state.debts = preset.debts;
 
   showDataSummary();
 }
@@ -246,6 +253,12 @@ function handleFileUpload(file) {
     state.transactions = transactions;
     state.presetId = null;
     state.presetName = file.name.replace(/\.csv$/i, '');
+    state.startingBalance = 3000;
+    state.debts = [
+      { name: 'Credit Card', balance: 2400, apr: 24.99, minPayment: 60 },
+      { name: 'Car Loan', balance: 8500, apr: 6.5, minPayment: 180 },
+      { name: 'Student Loan', balance: 12000, apr: 5.2, minPayment: 140 }
+    ];
 
     $$('.preset-card').forEach(c => c.classList.remove('selected'));
 
@@ -318,6 +331,27 @@ function showDataSummary() {
     </div>
   `;
 
+  // Add starting balance input below the summary grid
+  let balanceInput = $('#startingBalanceInput');
+  if (!balanceInput) {
+    const balanceDiv = document.createElement('div');
+    balanceDiv.className = 'form-group';
+    balanceDiv.style.marginTop = '16px';
+    balanceDiv.innerHTML = `
+      <label for="startingBalanceInput">Starting Balance ($)</label>
+      <input type="number" id="startingBalanceInput" value="${state.startingBalance}" min="0" step="100" style="max-width:200px">
+      <span class="form-hint">Your current bank balance, used for cash-flow forecasting</span>
+    `;
+    grid.parentNode.insertBefore(balanceDiv, grid.nextSibling);
+    balanceInput = $('#startingBalanceInput');
+    balanceInput.addEventListener('change', (e) => {
+      const val = parseFloat(e.target.value);
+      state.startingBalance = Number.isFinite(val) ? val : 0;
+    });
+  } else {
+    balanceInput.value = state.startingBalance;
+  }
+
   $('#analyzeBtn').textContent = `Analyze ${state.presetName}`;
 }
 
@@ -326,7 +360,7 @@ function runAnalysis() {
   const txns = state.transactions;
 
   state.detection = runFullDetection(txns);
-  state.forecast = forecastCashFlow(txns, { startingBalance: 3000 });
+  state.forecast = forecastCashFlow(txns, { startingBalance: state.startingBalance });
   state.categoryBreakdown = calculateCategoryBreakdown(txns);
   state.debtComparison = comparePayoffStrategies(state.debts, 200);
 
@@ -505,7 +539,7 @@ function renderStep3() {
       </div>
       <div class="stat-card">
         <div class="stat-card-label">Emergency Runway</div>
-        <div class="stat-card-value accent">${f.emergencyRunwayMonths} months</div>
+        <div class="stat-card-value accent">${f.emergencyRunwayMonths} month${f.emergencyRunwayMonths === 1 ? '' : 's'}</div>
         <div class="stat-card-sub">At current balance of ${fmt(f.startingBalance)}</div>
       </div>
     </div>
@@ -761,13 +795,17 @@ function renderStep5() {
   container.innerHTML = html;
 
   $('#recalculateGoalBtn').addEventListener('click', () => {
-    gp.principal = parseFloat($('#goalPrincipal').value) || 0;
-    gp.monthlyContribution = parseFloat($('#goalMonthly').value) || 0;
-    gp.years = parseInt($('#goalYears').value, 10) || 10;
-    gp.target = parseFloat($('#goalTarget').value) || 50000;
-    gp.inflationRate = parseFloat($('#goalInflation').value) || 2.5;
-    gp.hysaRate = parseFloat($('#goalHysa').value) || 4.5;
-    gp.indexReturn = parseFloat($('#goalIndex').value) || 7;
+    const pVal = parseFloat($('#goalPrincipal').value);
+    const mVal = parseFloat($('#goalMonthly').value);
+    const yVal = parseInt($('#goalYears').value, 10);
+    const tVal = parseFloat($('#goalTarget').value);
+    gp.principal = Number.isFinite(pVal) ? pVal : 0;
+    gp.monthlyContribution = Number.isFinite(mVal) ? mVal : 0;
+    gp.years = Number.isFinite(yVal) ? yVal : 10;
+    gp.target = Number.isFinite(tVal) ? tVal : 50000;
+    gp.inflationRate = Number.isFinite(parseFloat($('#goalInflation').value)) ? parseFloat($('#goalInflation').value) : 2.5;
+    gp.hysaRate = Number.isFinite(parseFloat($('#goalHysa').value)) ? parseFloat($('#goalHysa').value) : 4.5;
+    gp.indexReturn = Number.isFinite(parseFloat($('#goalIndex').value)) ? parseFloat($('#goalIndex').value) : 7;
 
     // Recalculate compound data
     const monthlyLeak = state.detection?.summary.potentialMonthlySavings || 0;
@@ -904,7 +942,8 @@ function renderGoalResults() {
     renderCompoundFanChart($('#compoundFanChart'), v.index.bands.yearlyBands, {
       showReal,
       deterministicLine: detLine,
-      deterministicLabel: 'Expected (deterministic)'
+      deterministicLabel: 'Expected (deterministic)',
+      initialValue: gp.principal
     });
   };
 

@@ -434,3 +434,60 @@ describe('calculateCategoryBreakdown', () => {
     assert.ok(total > 0);
   });
 });
+
+// ---------- Regression tests for audit fixes ----------
+
+describe('Avalanche vs Snowball: meaningful savings (audit fix)', () => {
+  test('Young Professional preset: Avalanche saves meaningful interest over Snowball', () => {
+    const debts = [
+      { name: 'Store Card (0% Promo)', balance: 600, apr: 0, minPayment: 25 },
+      { name: 'Credit Card', balance: 4200, apr: 29.99, minPayment: 105 },
+      { name: 'Car Loan', balance: 12000, apr: 6.5, minPayment: 220 }
+    ];
+    const { comparison } = comparePayoffStrategies(debts, 200);
+    assert.ok(comparison.interestSavedWithAvalanche > 0,
+      `Avalanche should save interest, got $${comparison.interestSavedWithAvalanche}`);
+    assert.ok(comparison.interestSavedWithAvalanche > 100,
+      `Avalanche savings should be meaningful (>$100), got $${comparison.interestSavedWithAvalanche}`);
+  });
+
+  test('Family Household preset: Avalanche saves meaningful interest over Snowball', () => {
+    const debts = [
+      { name: 'Medical Bill (0%)', balance: 500, apr: 0, minPayment: 50 },
+      { name: 'Credit Card', balance: 5500, apr: 24.99, minPayment: 140 },
+      { name: 'Auto Loan', balance: 18000, apr: 7.2, minPayment: 320 },
+      { name: 'Mortgage', balance: 185000, apr: 6.8, minPayment: 1450 }
+    ];
+    const { comparison } = comparePayoffStrategies(debts, 200);
+    assert.ok(comparison.interestSavedWithAvalanche > 0,
+      `Avalanche should save interest, got $${comparison.interestSavedWithAvalanche}`);
+  });
+
+  test('scenario where highest APR is NOT smallest balance produces Avalanche savings', () => {
+    // Smallest balance has 0% APR, largest balance has HIGH APR
+    const debts = [
+      { name: 'Small 0% Promo', balance: 500, apr: 0, minPayment: 25 },
+      { name: 'Large High-Apr', balance: 5000, apr: 29.99, minPayment: 125 },
+    ];
+    const { comparison, snowball, avalanche } = comparePayoffStrategies(debts, 200);
+    assert.ok(comparison.interestSavedWithAvalanche > 0,
+      'Avalanche should save when high-APR debt is large');
+    assert.ok(avalanche.totalInterestPaid < snowball.totalInterestPaid);
+    assert.ok(comparison.interestSavedWithAvalanche > 100,
+      `Savings should be meaningful, got $${comparison.interestSavedWithAvalanche}`);
+  });
+
+  test('Avalanche Saves is never $0.00 for spread-APR debts with different targets', () => {
+    // Snowball targets small balance, Avalanche targets high APR - different debts
+    const debts = [
+      { name: 'Tiny 0%', balance: 300, apr: 0, minPayment: 20 },
+      { name: 'Big 24%', balance: 3000, apr: 24.99, minPayment: 75 },
+      { name: 'Huge 6%', balance: 15000, apr: 6.5, minPayment: 250 },
+    ];
+    const { comparison } = comparePayoffStrategies(debts, 200);
+    assert.notEqual(comparison.interestSavedWithAvalanche, 0,
+      'Avalanche savings should not be $0 when strategies target different debts');
+    assert.ok(comparison.interestSavedWithAvalanche > 50,
+      `Savings should be meaningful, got $${comparison.interestSavedWithAvalanche}`);
+  });
+});

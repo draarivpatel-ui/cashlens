@@ -824,6 +824,23 @@ tr:hover td { background: var(--bg-tertiary); }
   margin: 0 auto;
 }
 
+.disclaimer-banner {
+  max-width: 700px;
+  margin: 0 auto 16px auto;
+  padding: 12px 20px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.disclaimer-banner strong {
+  color: var(--warning);
+}
+
 .footer-meta {
   margin-top: 8px !important;
   font-size: 0.75rem !important;

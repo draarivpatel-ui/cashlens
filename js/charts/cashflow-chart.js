@@ -22,14 +22,16 @@ function svgEl(tag, attrs = {}) {
 
 /**
  * Format a number as currency.
+ * Negative values render as -$X,XXX not $-X,XXX.
  * @param {number} n
  * @returns {string}
  */
 export function formatCurrency(n) {
   const abs = Math.abs(n);
-  if (abs >= 1000000) return `$${(n / 1000000).toFixed(1)}M`;
-  if (abs >= 10000) return `$${(n / 1000).toFixed(1)}k`;
-  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(1)}M`;
+  if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+  return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 /**
@@ -62,8 +64,11 @@ export function renderCashFlowChart(container, projections, options = {}) {
   const chartW = width - pad.left - pad.right;
   const chartH = height - pad.top - pad.bottom;
 
-  // Calculate scales
-  const allValues = projections.flatMap(p => [p.income, p.expenses, p.balance]);
+  // Calculate scales.
+  // Expenses are stored as positive magnitudes but rendered as negative bars
+  // below the zero line, so we must include -expenses in the domain to prevent
+  // expense bars from overflowing past the axis into the month labels.
+  const allValues = projections.flatMap(p => [p.income, -p.expenses, p.balance]);
   const maxVal = Math.max(...allValues, 0);
   const minVal = Math.min(...allValues, 0);
   const range = maxVal - minVal || 1;

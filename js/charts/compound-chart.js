@@ -34,6 +34,7 @@ function fmt(n) {
  * @param {boolean} options.showReal - Show inflation-adjusted values (default false)
  * @param {Array} options.deterministicLine - Optional deterministic projection line [{ year, value }]
  * @param {string} options.deterministicLabel - Label for deterministic line
+ * @param {number} options.initialValue - Starting principal at year 0 (default 0)
  */
 export function renderCompoundFanChart(container, yearlyBands, options = {}) {
   const {
@@ -41,7 +42,8 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
     height = 400,
     showReal = false,
     deterministicLine = null,
-    deterministicLabel = 'Expected'
+    deterministicLabel = 'Expected',
+    initialValue = 0
   } = options;
 
   container.innerHTML = '';
@@ -56,10 +58,10 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
   const p50Key = `p50${key}`;
   const p90Key = `p90${key}`;
 
-  // Include year 0 (starting point)
-  const data = [{ year: 0, [p10Key]: yearlyBands[0][p10Key] * 0, [p50Key]: 0, [p90Key]: 0 }, ...yearlyBands];
-  // Better: use the principal as year 0. We approximate from first band.
-  // Actually, let's just use the bands as-is and prepend year 0 at 0.
+  // Include year 0 at the actual starting principal, not $0.
+  // For real (inflation-adjusted) view, year 0 real value equals nominal principal.
+  const yearZero = { year: 0, [p10Key]: initialValue, [p50Key]: initialValue, [p90Key]: initialValue };
+  const data = [yearZero, ...yearlyBands];
 
   const allValues = data.flatMap(d => [d[p10Key], d[p90Key]]);
   if (deterministicLine) {

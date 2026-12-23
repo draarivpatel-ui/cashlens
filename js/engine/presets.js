@@ -396,6 +396,9 @@ function parseDateStr(s) {
 
 /**
  * All available presets.
+ * Each preset includes realistic per-persona startingBalance and debts.
+ * Debt scenarios are designed so the highest-APR debt is NOT always the
+ * smallest balance, making Avalanche genuinely save interest over Snowball.
  */
 export const PRESETS = {
   'high-school-saver': {
@@ -403,6 +406,8 @@ export const PRESETS = {
     name: 'High-School Saver',
     description: 'Part-time income, minimal expenses, one or two subscriptions. Learning to save.',
     icon: 'book',
+    startingBalance: 850,
+    debts: [],
     generate: generateHighSchoolSaver
   },
   'college-student': {
@@ -410,6 +415,10 @@ export const PRESETS = {
     name: 'College Student Budget',
     description: 'Campus job, financial aid, rent, meal plan, and creeping student subscriptions.',
     icon: 'graduation',
+    startingBalance: 1200,
+    debts: [
+      { name: 'Student Loan', balance: 8500, apr: 5.5, minPayment: 120 }
+    ],
     generate: generateCollegeStudent
   },
   'young-professional': {
@@ -417,6 +426,14 @@ export const PRESETS = {
     name: 'Young Professional',
     description: 'Tech salary, city rent, aggressive subscription creep, frequent dining and fee leaks.',
     icon: 'briefcase',
+    startingBalance: 5000,
+    debts: [
+      // Highest APR is NOT the smallest balance: the 29.99% card has a much larger
+      // balance than the 0% store card, so Avalanche saves significant interest.
+      { name: 'Store Card (0% Promo)', balance: 600, apr: 0, minPayment: 25 },
+      { name: 'Credit Card', balance: 4200, apr: 29.99, minPayment: 105 },
+      { name: 'Car Loan', balance: 12000, apr: 6.5, minPayment: 220 }
+    ],
     generate: generateYoungProfessional
   },
   'family-household': {
@@ -424,6 +441,14 @@ export const PRESETS = {
     name: 'Family Household',
     description: 'Dual income, mortgage, kids activities, and a heavy stack of family subscriptions.',
     icon: 'home',
+    startingBalance: 8500,
+    debts: [
+      // Highest APR is NOT the smallest balance here either.
+      { name: 'Medical Bill (0%)', balance: 500, apr: 0, minPayment: 50 },
+      { name: 'Credit Card', balance: 5500, apr: 24.99, minPayment: 140 },
+      { name: 'Auto Loan', balance: 18000, apr: 7.2, minPayment: 320 },
+      { name: 'Mortgage', balance: 185000, apr: 6.8, minPayment: 1450 }
+    ],
     generate: generateFamilyHousehold
   }
 };
@@ -431,7 +456,7 @@ export const PRESETS = {
 /**
  * Get a preset by ID.
  * @param {string} id
- * @returns {{ transactions: Array, info: object } | null}
+ * @returns {{ transactions: Array, info: object, startingBalance: number, debts: Array } | null}
  */
 export function getPreset(id) {
   const preset = PRESETS[id];
@@ -443,7 +468,9 @@ export function getPreset(id) {
       name: preset.name,
       description: preset.description,
       icon: preset.icon
-    }
+    },
+    startingBalance: preset.startingBalance,
+    debts: preset.debts.map(d => ({ ...d }))
   };
 }
 

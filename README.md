@@ -19,10 +19,10 @@ https://github.com/draarivpatel-ui/cashlens
 - Parses bank and card CSV statements with flexible column naming
 - Four built-in deterministic 6-month presets: High-School Saver, College Student Budget, Young Professional, Family Household
 - Automatically detects recurring subscriptions by grouping merchant descriptions and analyzing charge intervals
-- Identifies price hikes (subscription creep) with exact dollar and percent increases
+- Identifies price hikes (subscription creep) with dollar and percent increases
 - Flags duplicate charges (same merchant, same amount, within 3 days)
 - Detects fee leaks (ATM fees, overdraft charges, late fees, maintenance fees) with annualized impact
-- Computes total annualized savings potential across all detected anomalies
+- Computes annualized savings potential across all detected anomalies, separated into one-time recoverable and recurring savings
 
 ### 2. 12-Month Cash-Flow and Emergency-Fund Runway Forecaster
 
@@ -30,14 +30,16 @@ https://github.com/draarivpatel-ui/cashlens
 - Identifies the minimum balance trough and the month it occurs
 - Calculates emergency-fund runway in months (balance divided by average monthly expenses)
 - Supports income and expense growth rate adjustments
+- Editable starting balance input for personalized forecasts
 - Interactive SVG chart with income bars, expense bars, and balance line
 
 ### 3. Debt-Payoff Snowball vs Avalanche Comparison
 
 - Snowball method: pays smallest balance first for psychological wins
 - Avalanche method: pays highest APR first for maximum interest savings
-- Exact interest saved and months saved between strategies
+- Interest saved and months saved between strategies
 - Interactive debt editor with add and remove support
+- Per-preset realistic debt scenarios where Avalanche genuinely saves over Snowball
 - Payoff order visualization for both strategies
 - Clear recommendation with reasoning
 
@@ -46,8 +48,8 @@ https://github.com/draarivpatel-ui/cashlens
 - Models savings goals under inflation with real (inflation-adjusted) returns
 - Compares HYSA vs index-fund expected returns side by side
 - Deterministic seeded Monte Carlo simulation for P10, P50, P90 quantile bands
-- Fan chart visualization showing the confidence interval over time
-- Calculates the exact effect of redirecting detected subscription leaks into compound savings
+- Fan chart visualization showing the confidence interval over time, starting from actual principal
+- Calculates the effect of redirecting detected subscription leaks into compound savings
 - Goal feasibility calculator with inflation-adjusted targets
 
 ### 5. Six-Step Guided Judge Demo
@@ -84,6 +86,7 @@ cashlens/
   index.html                 (main page)
   sw.js                      (service worker for offline support)
   package.json               (npm scripts for test and check)
+  LICENSE                    (MIT license)
   css/
     styles.css               (all styles, light and dark theme)
   js/
@@ -126,7 +129,7 @@ Then open http://localhost:8080 in your browser.
 npm test
 ```
 
-Result: 314 tests across 47 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
+Result: 348 tests across 54 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
 
 ## Checks
 
@@ -134,7 +137,7 @@ Result: 314 tests across 47 suites, all passing. Tests cover CSV parsing, preset
 npm run check
 ```
 
-Validates JavaScript syntax on all 18 JS files, confirms zero external runtime URLs in JS/HTML/CSS, scans for dangerous patterns (eval, Function constructor, document.write), verifies the 0-byte .nojekyll file, and confirms all required files exist. Result: 35 checks passed, 0 errors.
+Validates JavaScript syntax on all JS files, confirms zero external runtime URLs in JS/HTML/CSS, scans for dangerous patterns (eval, Function constructor, document.write), verifies the 0-byte .nojekyll file, and confirms all required files exist.
 
 ## Determinism
 
@@ -142,7 +145,11 @@ All randomness in CashLens uses a seeded mulberry32 pseudo-random number generat
 
 ## AI-Assisted Development Disclosure
 
-This project was developed with AI assistance. The application logic, engine modules, UI, styles, charts, tests, and documentation were authored through a collaborative process between the developer and an AI coding agent. All code was reviewed, tested, and verified by the developer. The AI assistant contributed to code generation, test authoring, and documentation drafting. No AI-generated content is presented as human-only work.
+This project was developed by a solo developer with AI assistance. An AI coding agent contributed to code generation, test authoring, and documentation drafting under the developer's direction. All code was reviewed by the developer and validated by an automated test suite run locally before submission. We disclose this in accordance with the hackathon rules allowing AI tools.
+
+## Educational Disclaimer
+
+CashLens is an educational tool. Projections and estimates are illustrative only, based on simplified models and historical averages. This is not financial advice. Consult a qualified financial advisor before making financial decisions.
 
 ## License
 

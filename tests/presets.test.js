@@ -331,3 +331,68 @@ describe('PRESETS export', () => {
     }
   });
 });
+
+// ---------- Regression tests for audit fixes ----------
+
+describe('Preset starting balances and debts (audit fix)', () => {
+  test('each preset has a startingBalance', () => {
+    for (const id of ['high-school-saver', 'college-student', 'young-professional', 'family-household']) {
+      const preset = getPreset(id);
+      assert.ok(typeof preset.startingBalance === 'number', `${id} should have a startingBalance`);
+      assert.ok(preset.startingBalance >= 0, `${id} startingBalance should be non-negative`);
+    }
+  });
+
+  test('each preset has a debts array', () => {
+    for (const id of ['high-school-saver', 'college-student', 'young-professional', 'family-household']) {
+      const preset = getPreset(id);
+      assert.ok(Array.isArray(preset.debts), `${id} should have a debts array`);
+    }
+  });
+
+  test('High-School Saver has $0 debt (not $22,900)', () => {
+    const preset = getPreset('high-school-saver');
+    assert.equal(preset.debts.length, 0, 'High-school saver should have no debts');
+  });
+
+  test('High-School Saver has a small realistic starting balance', () => {
+    const preset = getPreset('high-school-saver');
+    assert.ok(preset.startingBalance < 2000, 'High-school saver should have a modest balance');
+    assert.ok(preset.startingBalance > 0, 'High-school saver should have some savings');
+  });
+
+  test('Young Professional debts: highest APR is NOT the smallest balance', () => {
+    const preset = getPreset('young-professional');
+    assert.ok(preset.debts.length >= 2, 'Should have multiple debts');
+    // Find the highest APR debt and the smallest balance debt
+    const sortedByApr = [...preset.debts].sort((a, b) => b.apr - a.apr);
+    const sortedByBalance = [...preset.debts].sort((a, b) => a.balance - b.balance);
+    const highestApr = sortedByApr[0];
+    const smallestBalance = sortedByBalance[0];
+    // They should be different debts for Avalanche to genuinely save
+    assert.notEqual(highestApr.name, smallestBalance.name,
+      'Highest APR debt should NOT be the smallest balance (so Avalanche saves money)');
+    // Highest APR should be significantly higher than smallest balance APR
+    assert.ok(highestApr.apr > smallestBalance.apr + 10,
+      'APR spread should be significant for meaningful Avalanche savings');
+  });
+
+  test('Family Household debts: highest APR is NOT the smallest balance', () => {
+    const preset = getPreset('family-household');
+    assert.ok(preset.debts.length >= 2, 'Should have multiple debts');
+    const sortedByApr = [...preset.debts].sort((a, b) => b.apr - a.apr);
+    const sortedByBalance = [...preset.debts].sort((a, b) => a.balance - b.balance);
+    const highestApr = sortedByApr[0];
+    const smallestBalance = sortedByBalance[0];
+    assert.notEqual(highestApr.name, smallestBalance.name);
+    assert.ok(highestApr.apr > smallestBalance.apr + 10,
+      'APR spread should be significant for meaningful Avalanche savings');
+  });
+
+  test('getPreset returns copy of debts (not shared reference)', () => {
+    const p1 = getPreset('young-professional');
+    const p2 = getPreset('young-professional');
+    assert.notEqual(p1.debts, p2.debts, 'Each call should return a fresh debts array');
+    assert.deepEqual(p1.debts, p2.debts, 'But the contents should be identical');
+  });
+});

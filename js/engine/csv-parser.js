@@ -118,25 +118,66 @@ export function parseCSVLine(line) {
 
 /**
  * Map header names to column indices.
+ * Each column index is assigned to at most one field to prevent collisions
+ * (e.g. "Transaction Date" matching both date and description variants).
+ * Priority order: date > amount > description > category > type.
+ *
  * @param {string[]} headers
  * @returns {{ date: number, amount: number, description: number, category: number, type: number }}
  */
 function mapColumns(headers) {
   const map = { date: -1, amount: -1, description: -1, category: -1, type: -1 };
+  const assignedCols = new Set();
 
   const dateVariants = ['date', 'transaction date', 'trans date', 'posting date', 'posted'];
   const amountVariants = ['amount', 'transaction amount', 'value', 'sum', 'debit/credit'];
-  const descVariants = ['description', 'memo', 'name', 'payee', 'merchant', 'details', 'transaction'];
-  const catVariants = ['category', 'type', 'class'];
+  const descVariants = ['description', 'memo', 'name', 'payee', 'merchant', 'details'];
+  const catVariants = ['category', 'class'];
   const typeVariants = ['type', 'transaction type', 'dr/cr', 'direction'];
 
+  // Helper: check if any variant matches as a whole word or exact phrase.
+  // Uses word-boundary-like matching to avoid "transaction date" matching "transaction".
+  function matches(header, variants) {
+    return variants.some(v => {
+      // Exact match or header starts/ends with the variant as a distinct phrase
+      if (header === v) return true;
+      // Check word-boundary containment: " transaction date " contains " date " but
+      // we want the most specific match. Use padded string contains.
+      const padded = ' ' + header + ' ';
+      return padded.includes(' ' + v + ' ');
+    });
+  }
+
   for (let i = 0; i < headers.length; i++) {
+    if (assignedCols.has(i)) continue;
     const h = headers[i];
-    if (map.date === -1 && dateVariants.some(v => h.includes(v))) map.date = i;
-    if (map.amount === -1 && amountVariants.some(v => h.includes(v))) map.amount = i;
-    if (map.description === -1 && descVariants.some(v => h.includes(v))) map.description = i;
-    if (map.category === -1 && catVariants.some(v => h.includes(v))) map.category = i;
-    if (map.type === -1 && typeVariants.some(v => h.includes(v))) map.type = i;
+
+    // Date has highest priority. "transaction date" should map to date, not description.
+    if (map.date === -1 && matches(h, dateVariants)) {
+      map.date = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.amount === -1 && matches(h, amountVariants)) {
+      map.amount = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.description === -1 && matches(h, descVariants)) {
+      map.description = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.category === -1 && matches(h, catVariants)) {
+      map.category = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.type === -1 && matches(h, typeVariants)) {
+      map.type = i;
+      assignedCols.add(i);
+      continue;
+    }
   }
 
   return map;

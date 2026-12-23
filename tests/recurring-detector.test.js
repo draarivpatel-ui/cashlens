@@ -430,3 +430,178 @@ describe('runFullDetection', () => {
     assert.equal(r1.recurring.length, r2.recurring.length);
   });
 });
+
+// ---------- Regression tests for audit fixes ----------
+
+describe('Fee detection: word-boundary matching (audit fix)', () => {
+  test('does NOT flag "BrewHouse Coffee" as a fee', () => {
+    const txns = [
+      txn('2025-01-15', 'BrewHouse Coffee', -5.50, 'Dining'),
+      txn('2025-02-15', 'BrewHouse Coffee', -5.50, 'Dining'),
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 0, 'Coffee merchants must not be flagged as fees');
+  });
+
+  test('does NOT flag "Campus Cafe Coffee" as a fee', () => {
+    const txns = [
+      txn('2025-01-15', 'Campus Cafe Coffee', -4.25, 'Dining'),
+      txn('2025-02-15', 'Campus Cafe Coffee', -4.25, 'Dining'),
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 0, 'Coffee merchants must not be flagged as fees');
+  });
+
+  test('does NOT flag "Coffee Shop" as a fee (contains "fee" substring)', () => {
+    const txns = [txn('2025-01-15', 'Coffee Shop', -6.00, 'Dining')];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 0);
+  });
+
+  test('DOES flag "ATM Fee" as a fee', () => {
+    const txns = [txn('2025-01-15', 'ATM Fee', -3.50, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('DOES flag "Overdraft Fee" as a fee', () => {
+    const txns = [txn('2025-01-15', 'Overdraft Fee', -35.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('DOES flag "Annual Fee" as a fee', () => {
+    const txns = [txn('2025-01-15', 'Credit Card Annual Fee', -95.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('DOES flag "Monthly Maintenance Fee" as a fee', () => {
+    const txns = [txn('2025-01-15', 'Monthly Maintenance Fee', -12.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+});
+
+describe('Fee annualization: annual fees count 1x not 12x (audit fix)', () => {
+  test('single annual fee counts once per year, not 12x', () => {
+    const txns = [txn('2025-01-25', 'Credit Card Annual Fee', -95.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 1);
+    assert.equal(fees[0].frequency, 'one-time');
+    assert.equal(fees[0].annualizedImpact, 95.00, 'One-time fee should count once, not 12x');
+  });
+
+  test('annual fee occurring once per year counts 1x', () => {
+    const txns = [
+      txn('2024-06-15', 'Credit Card Annual Fee', -95.00, 'Fees'),
+      txn('2025-06-15', 'Credit Card Annual Fee', -95.00, 'Fees'),
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 1);
+    assert.equal(fees[0].frequency, 'annual');
+    assert.equal(fees[0].annualizedImpact, 95.00, 'Annual fee should count once per year');
+  });
+
+  test('monthly maintenance fee annualizes to 12x', () => {
+    const txns = [
+      txn('2025-01-15', 'Monthly Maintenance Fee', -12.00, 'Fees'),
+      txn('2025-02-15', 'Monthly Maintenance Fee', -12.00, 'Fees'),
+      txn('2025-03-15', 'Monthly Maintenance Fee', -12.00, 'Fees'),
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 1);
+    assert.equal(fees[0].frequency, 'monthly');
+    assert.equal(fees[0].annualizedImpact, 144.00, 'Monthly fee should annualize to 12x');
+  });
+});
+
+describe('Price hikes: utility swings excluded (audit fix)', () => {
+  test('utility bill fluctuation is NOT flagged as a price hike', () => {
+    const txns = [
+      txn('2025-01-05', 'City Power & Light', -85.00, 'Utilities'),
+      txn('2025-02-05', 'City Power & Light', -120.00, 'Utilities'),
+      txn('2025-03-05', 'City Power & Light', -95.00, 'Utilities'),
+      txn('2025-04-05', 'City Power & Light', -110.00, 'Utilities'),
+    ];
+    const hikes = detectPriceHikes(txns, 'Utilities');
+    assert.equal(hikes.length, 0, 'Utility bill swings are seasonal, not subscription creep');
+  });
+
+  test('subscription price hike IS still flagged', () => {
+    const txns = [
+      txn('2025-01-05', 'StreamFlix Premium', -15.99, 'Subscription'),
+      txn('2025-02-05', 'StreamFlix Premium', -15.99, 'Subscription'),
+      txn('2025-03-05', 'StreamFlix Premium', -19.99, 'Subscription'),
+      txn('2025-04-05', 'StreamFlix Premium', -19.99, 'Subscription'),
+    ];
+    const hikes = detectPriceHikes(txns, 'Subscription');
+    assert.ok(hikes.length > 0, 'Subscription price hikes should still be detected');
+  });
+
+  test('groceries price variation is NOT flagged as a price hike', () => {
+    const txns = [
+      txn('2025-01-05', 'FreshMart', -80.00, 'Groceries'),
+      txn('2025-02-05', 'FreshMart', -120.00, 'Groceries'),
+      txn('2025-03-05', 'FreshMart', -95.00, 'Groceries'),
+    ];
+    const hikes = detectPriceHikes(txns, 'Groceries');
+    assert.equal(hikes.length, 0);
+  });
+
+  test('dining price variation is NOT flagged as a price hike', () => {
+    const txns = [
+      txn('2025-01-05', 'Restaurant', -25.00, 'Dining'),
+      txn('2025-02-05', 'Restaurant', -45.00, 'Dining'),
+      txn('2025-03-05', 'Restaurant', -30.00, 'Dining'),
+    ];
+    const hikes = detectPriceHikes(txns, 'Dining');
+    assert.equal(hikes.length, 0);
+  });
+});
+
+describe('Savings breakdown: non-overlapping (audit fix)', () => {
+  test('summary separates one-time recoverable from recurring savings', () => {
+    const txns = generateYoungProfessional();
+    const { summary } = runFullDetection(txns);
+    assert.ok(typeof summary.oneTimeRecoverableSavings === 'number');
+    assert.ok(typeof summary.monthlyRecurringSavings === 'number');
+    assert.ok(typeof summary.annualRecurringSavings === 'number');
+    assert.ok(typeof summary.totalAnnualizedSavings === 'number');
+  });
+
+  test('one-time recoverable includes duplicate charges', () => {
+    const txns = [
+      txn('2025-01-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-01-15', 'DesignPro Suite', -22.99, 'Subscription'), // duplicate
+      txn('2025-02-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-03-15', 'DesignPro Suite', -22.99, 'Subscription'),
+    ];
+    const { summary } = runFullDetection(txns);
+    assert.ok(summary.oneTimeRecoverableSavings > 0, 'Duplicate should count as one-time recoverable');
+  });
+
+  test('total annualized = annual recurring + one-time recoverable', () => {
+    const txns = generateYoungProfessional();
+    const { summary } = runFullDetection(txns);
+    const expected = Math.round((summary.annualRecurringSavings + summary.oneTimeRecoverableSavings) * 100) / 100;
+    assert.equal(summary.totalAnnualizedSavings, expected);
+  });
+
+  test('duplicate savings are NOT multiplied by 12', () => {
+    // A single $22.99 duplicate should count as $22.99 one-time, not $275.88/year
+    const txns = [
+      txn('2025-01-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-01-15', 'DesignPro Suite', -22.99, 'Subscription'), // duplicate same day
+      txn('2025-02-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-03-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-04-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-05-15', 'DesignPro Suite', -22.99, 'Subscription'),
+      txn('2025-06-15', 'DesignPro Suite', -22.99, 'Subscription'),
+    ];
+    const { summary, duplicates } = runFullDetection(txns);
+    assert.ok(duplicates.length > 0);
+    // One-time recoverable should be close to the duplicate amount, not 12x
+    assert.ok(summary.oneTimeRecoverableSavings < 100, 'One-time duplicate should not be annualized 12x');
+  });
+});

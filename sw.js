@@ -4,7 +4,7 @@
  * Zero external URLs cached. Everything is same-origin.
  */
 
-const CACHE_NAME = 'cashlens-v1';
+const CACHE_NAME = 'cashlens-v2';
 
 const ASSETS = [
   './',
@@ -32,13 +32,13 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
-// Activate: clean up old caches
+// Activate: clean up old cashlens-* caches only (never touch other apps' caches)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames
-          .filter((name) => name !== CACHE_NAME)
+          .filter((name) => name.startsWith('cashlens-') && name !== CACHE_NAME)
           .map((name) => caches.delete(name))
       );
     })

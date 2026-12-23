@@ -107,7 +107,9 @@ export function detectRecurringCharges(transactions, options = {}) {
     const maxAmount = Math.max(...amounts);
 
     // Detect price hikes: compare first vs last, or find step increases
-    const priceHikes = detectPriceHikes(txns);
+    // Pass category so variable-amount categories (utilities etc.) are excluded
+    const category = txns[0].category || 'Subscription';
+    const priceHikes = detectPriceHikes(txns, category);
 
     // Calculate monthly cost (average of recent amounts)
     const recentAmounts = amounts.slice(-3);
@@ -134,7 +136,7 @@ export function detectRecurringCharges(transactions, options = {}) {
       totalPriceIncrease: priceHikes.length > 0
         ? Math.round((maxAmount - minAmount) * 100) / 100
         : 0,
-      category: txns[0].category || 'Subscription'
+      category: category
     });
   }
 
@@ -145,11 +147,28 @@ export function detectRecurringCharges(transactions, options = {}) {
 }
 
 /**
+ * Categories where amount variation is expected (utilities, seasonal bills).
+ * Price swings in these categories are normal fluctuation, not subscription creep.
+ */
+const VARIABLE_CATEGORIES = new Set(['Utilities', 'Groceries', 'Dining', 'Transport', 'Shopping', 'Entertainment', 'Health', 'Rent/Mortgage', 'Insurance']);
+
+/**
  * Detect price hikes within a recurring charge group.
+ * Only flags persistent step-changes for subscription-like categories.
+ * Variable-amount categories (utilities, groceries, etc.) are excluded
+ * because their normal bill fluctuation is not subscription creep.
+ *
  * @param {Array} txns - Sorted transactions for one merchant
+ * @param {string} category - Transaction category (default 'Subscription')
  * @returns {Array} Array of price hike objects
  */
-export function detectPriceHikes(txns) {
+export function detectPriceHikes(txns, category = 'Subscription') {
+  // Skip price-hike detection for variable-amount categories.
+  // Utility bills naturally fluctuate seasonally; that is not subscription creep.
+  if (VARIABLE_CATEGORIES.has(category)) {
+    return [];
+  }
+
   const hikes = [];
 
   for (let i = 1; i < txns.length; i++) {
@@ -161,13 +180,22 @@ export function detectPriceHikes(txns) {
       const percentIncrease = (increase / prev) * 100;
       // Only flag meaningful increases (> 2% or > $0.50)
       if (percentIncrease > 2 || increase > 0.50) {
-        hikes.push({
-          date: txns[i].dateStr,
-          fromAmount: Math.round(prev * 100) / 100,
-          toAmount: Math.round(curr * 100) / 100,
-          increase: Math.round(increase * 100) / 100,
-          percentIncrease: Math.round(percentIncrease * 10) / 10
-        });
+        // Require a persistent step-change: the new price must hold for
+        // at least one more cycle (or be the final observed price).
+        // This filters out one-off seasonal spikes in the next cycle.
+        const isLastObservation = i === txns.length - 1;
+        const nextAmount = !isLastObservation ? Math.abs(txns[i + 1].amount) : curr;
+        const isPersistent = isLastObservation || Math.abs(nextAmount - curr) < 0.01 || nextAmount >= curr;
+
+        if (isPersistent) {
+          hikes.push({
+            date: txns[i].dateStr,
+            fromAmount: Math.round(prev * 100) / 100,
+            toAmount: Math.round(curr * 100) / 100,
+            increase: Math.round(increase * 100) / 100,
+            percentIncrease: Math.round(percentIncrease * 10) / 10
+          });
+        }
       }
     }
   }
@@ -223,12 +251,45 @@ export function detectDuplicateCharges(transactions) {
 }
 
 /**
+ * Check if a description matches fee keywords using word boundaries.
+ * Prevents false positives like "BrewHouse Coffee" matching "fee".
+ * @param {string} desc - Lowercase description
+ * @returns {boolean}
+ */
+function matchesFeeKeywords(desc) {
+  // Word-boundary fee patterns. "fee" must be a standalone word.
+  const feePatterns = [
+    /\bfee\b/i,
+    /\boverdraft\b/i,
+    /\bpenalty\b/i,
+    /\bsurcharge\b/i,
+    /\bannual fee\b/i,
+    /\blate fee\b/i,
+    /\batm fee\b/i,
+    /\bmaintenance fee\b/i,
+    /\bservice charge\b/i,
+    /\bmonthly fee\b/i,
+    /\bmembership fee\b/i,
+    /\btransaction fee\b/i,
+    /\bforeign fee\b/i,
+    /\bbalance transfer fee\b/i,
+    /\bcash advance fee\b/i,
+    /\breturned payment\b/i,
+    /\binsufficient funds\b/i,
+    /\bnsf\b/i
+  ];
+  return feePatterns.some(pattern => pattern.test(desc));
+}
+
+/**
  * Detect fee leaks: bank fees, ATM fees, late fees, overdraft charges.
+ * Uses word-boundary matching to avoid false positives (e.g. "Coffee" containing "fee").
+ * Distinguishes one-time/annual fees from monthly recurring fees for correct annualization.
+ *
  * @param {Array} transactions
  * @returns {Array} Array of fee leak objects
  */
 export function detectFeeLeaks(transactions) {
-  const feeKeywords = ['fee', 'charge', 'penalty', 'overdraft', 'atm', 'late', 'service charge', 'maintenance', 'surcharge', 'annual fee'];
   const fees = [];
 
   for (const t of transactions) {
@@ -237,11 +298,12 @@ export function detectFeeLeaks(transactions) {
     const desc = t.description.toLowerCase();
     const category = (t.category || '').toLowerCase();
 
-    const isFee = feeKeywords.some(kw => desc.includes(kw)) || category === 'fees';
+    const isFee = matchesFeeKeywords(desc) || category === 'fees';
 
     if (isFee) {
       fees.push({
-        date: t.dateStr,
+        date: t.date,
+        dateStr: t.dateStr,
         description: t.description,
         amount: Math.abs(t.amount),
         category: t.category || 'Fees'
@@ -249,7 +311,7 @@ export function detectFeeLeaks(transactions) {
     }
   }
 
-  // Group by description to show frequency
+  // Group by normalized description to show frequency
   const grouped = new Map();
   for (const fee of fees) {
     const key = normalizeDescription(fee.description);
@@ -257,22 +319,70 @@ export function detectFeeLeaks(transactions) {
       grouped.set(key, {
         description: fee.description,
         occurrences: [],
-        totalAmount: 0
+        totalAmount: 0,
+        dates: []
       });
     }
     const g = grouped.get(key);
-    g.occurrences.push(fee.date);
+    g.occurrences.push(fee.dateStr);
+    g.dates.push(fee.date);
     g.totalAmount += fee.amount;
   }
 
   const result = [];
   for (const [key, g] of grouped) {
+    // Sort dates to compute intervals
+    const sortedDates = [...g.dates].sort((a, b) => a - b);
+    const count = g.occurrences.length;
+    const avgAmount = g.totalAmount / count;
+
+    // Determine fee frequency to annualize correctly.
+    // Annual fees (e.g. credit card annual fee) occur ~once per year, not monthly.
+    // Monthly fees (e.g. maintenance fee) occur ~every 30 days.
+    let annualizedImpact;
+    let frequency;
+
+    if (count === 1) {
+      // Single occurrence: treat as one-time charge, count once per year
+      annualizedImpact = avgAmount;
+      frequency = 'one-time';
+    } else {
+      // Compute average interval between occurrences
+      const intervals = [];
+      for (let i = 1; i < sortedDates.length; i++) {
+        intervals.push(daysBetween(sortedDates[i - 1], sortedDates[i]));
+      }
+      const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+
+      if (avgInterval >= 300) {
+        // Roughly annual (300+ days between occurrences)
+        annualizedImpact = avgAmount;
+        frequency = 'annual';
+      } else if (avgInterval >= 20 && avgInterval <= 45) {
+        // Roughly monthly
+        annualizedImpact = avgAmount * 12;
+        frequency = 'monthly';
+      } else if (avgInterval < 20) {
+        // More frequent than monthly (weekly, etc.)
+        annualizedImpact = avgAmount * (365 / avgInterval);
+        frequency = 'frequent';
+      } else {
+        // Irregular: use observed rate scaled to a year
+        const daysSpan = daysBetween(sortedDates[0], sortedDates[sortedDates.length - 1]);
+        const perYear = daysSpan > 0 ? (count / daysSpan) * 365 : count;
+        annualizedImpact = avgAmount * perYear;
+        frequency = 'irregular';
+      }
+    }
+
     result.push({
       description: g.description,
-      occurrenceCount: g.occurrences.length,
+      occurrenceCount: count,
       dates: g.occurrences,
       totalAmount: Math.round(g.totalAmount * 100) / 100,
-      annualizedImpact: Math.round((g.totalAmount / g.occurrences.length) * 12 * 100) / 100
+      avgAmount: Math.round(avgAmount * 100) / 100,
+      frequency,
+      annualizedImpact: Math.round(annualizedImpact * 100) / 100
     });
   }
 
@@ -282,6 +392,11 @@ export function detectFeeLeaks(transactions) {
 
 /**
  * Run full anomaly detection on transactions.
+ * Computes transparent, non-overlapping savings separated into:
+ * - One-time recoverable: duplicate charges and one-time fees (refund claims)
+ * - Recurring monthly: subscription costs that could be cancelled or reduced
+ * - Recurring annual: annual fee impact and persistent price-hike increases
+ *
  * @param {Array} transactions
  * @returns {object} Complete detection results
  */
@@ -290,20 +405,52 @@ export function runFullDetection(transactions) {
   const duplicates = detectDuplicateCharges(transactions);
   const feeLeaks = detectFeeLeaks(transactions);
 
-  // Calculate total annualized savings potential
-  const subscriptionSavings = recurring
-    .filter(r => r.category === 'Subscription' || r.category === 'Entertainment')
-    .reduce((sum, r) => sum + r.annualizedCost, 0);
+  // --- One-time recoverable savings (not recurring) ---
+  // Duplicate charges are one-time refund claims, not annual recurring savings.
+  const oneTimeDuplicateSavings = duplicates.reduce((sum, d) => sum + d.potentialSavings, 0);
 
-  const priceHikeSavings = recurring
-    .reduce((sum, r) => sum + (r.totalPriceIncrease * 12), 0);
+  // One-time fees (frequency === 'one-time') are also one-time recoverable.
+  const oneTimeFeeSavings = feeLeaks
+    .filter(f => f.frequency === 'one-time')
+    .reduce((sum, f) => sum + f.totalAmount, 0);
 
-  const duplicateSavings = duplicates.reduce((sum, d) => sum + d.potentialSavings, 0);
+  const totalOneTimeRecoverable = Math.round((oneTimeDuplicateSavings + oneTimeFeeSavings) * 100) / 100;
 
-  const feeSavings = feeLeaks.reduce((sum, f) => sum + f.annualizedImpact, 0);
+  // --- Recurring monthly savings ---
+  // Subscription costs that could be eliminated by cancelling.
+  // Only count Subscription and Entertainment categories as cuttable.
+  const cuttableSubscriptions = recurring.filter(
+    r => r.category === 'Subscription' || r.category === 'Entertainment'
+  );
+  const monthlySubscriptionCost = cuttableSubscriptions.reduce((sum, r) => sum + r.currentMonthlyCost, 0);
 
+  // Persistent price-hike increases (the delta, not the full cost, to avoid double-counting).
+  // totalPriceIncrease is the per-month increase; annualize by 12.
+  const monthlyPriceHikeIncrease = recurring.reduce((sum, r) => sum + r.totalPriceIncrease, 0);
+
+  // Recurring monthly fees (maintenance fees, ATM fees that occur monthly).
+  const monthlyRecurringFees = feeLeaks
+    .filter(f => f.frequency === 'monthly' || f.frequency === 'frequent')
+    .reduce((sum, f) => sum + (f.annualizedImpact / 12), 0);
+
+  const totalMonthlyRecurringSavings = Math.round(
+    (monthlySubscriptionCost + monthlyPriceHikeIncrease + monthlyRecurringFees) * 100
+  ) / 100;
+
+  // --- Recurring annual savings ---
+  // Annual fees (count once per year, not 12x).
+  const annualFeeImpact = feeLeaks
+    .filter(f => f.frequency === 'annual')
+    .reduce((sum, f) => sum + f.annualizedImpact, 0);
+
+  const totalAnnualRecurringSavings = Math.round(
+    (totalMonthlyRecurringSavings * 12 + annualFeeImpact) * 100
+  ) / 100;
+
+  // Total annualized savings = recurring annual + one-time recoverable.
+  // One-time items are reported separately and NOT multiplied into recurring savings.
   const totalAnnualizedSavings = Math.round(
-    (subscriptionSavings * 0.3 + priceHikeSavings + duplicateSavings + feeSavings) * 100
+    (totalAnnualRecurringSavings + totalOneTimeRecoverable) * 100
   ) / 100;
 
   return {
@@ -318,6 +465,10 @@ export function runFullDetection(transactions) {
       totalFeeLeaks: feeLeaks.length,
       monthlyRecurringCost: Math.round(recurring.reduce((sum, r) => sum + r.currentMonthlyCost, 0) * 100) / 100,
       annualizedRecurringCost: Math.round(recurring.reduce((sum, r) => sum + r.annualizedCost, 0) * 100) / 100,
+      // Transparent savings breakdown
+      oneTimeRecoverableSavings: totalOneTimeRecoverable,
+      monthlyRecurringSavings: totalMonthlyRecurringSavings,
+      annualRecurringSavings: totalAnnualRecurringSavings,
       totalAnnualizedSavings,
       potentialMonthlySavings: Math.round(totalAnnualizedSavings / 12 * 100) / 100
     }

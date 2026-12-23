@@ -34,13 +34,13 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 
 ### Key Features
 
-1. Subscription Creep Detector: Automatically identifies recurring charges, price hikes, duplicate billing, and fee leaks from CSV statements. Shows exact annualized savings potential.
+1. Subscription Creep Detector: Automatically identifies recurring charges, price hikes, duplicate billing, and fee leaks from CSV statements. Shows annualized savings potential separated into one-time recoverable and recurring savings.
 
-2. Cash-Flow Forecaster: Projects 12 months of cash flow, identifies the minimum balance trough, and calculates emergency-fund runway in months.
+2. Cash-Flow Forecaster: Projects 12 months of cash flow, identifies the minimum balance trough, and calculates emergency-fund runway in months. Editable starting balance for personalized forecasts.
 
-3. Debt Payoff Comparator: Compares snowball vs avalanche strategies with exact interest saved and payoff timeline for each.
+3. Debt Payoff Comparator: Compares snowball vs avalanche strategies with interest saved and payoff timeline for each. Per-preset debt scenarios demonstrate genuine Avalanche savings.
 
-4. Compound Goal Simulator: Models savings under inflation with HYSA vs index-fund returns and deterministic P10, P50, P90 quantile bands. Shows the exact impact of redirecting detected leaks into savings.
+4. Compound Goal Simulator: Models savings under inflation with HYSA vs index-fund returns and deterministic P10, P50, P90 quantile bands. Shows the impact of redirecting detected leaks into savings.
 
 5. Six-Step Guided Demo: Walks judges through the full analysis pipeline from data upload to export.
 
@@ -53,26 +53,30 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 - Hand-built interactive SVG charts (cash-flow bars, category donut, compound fan chart).
 - Light and dark theme with responsive layout at 390px and 1280px.
 - Service worker enables full offline functionality after first visit.
-- 314 unit tests across 47 suites, all passing.
+- 348 unit tests across 54 suites, all passing.
 - Automated check script validates syntax, zero external URLs, and required files.
 
 ### Verification
 
-- Test count: 314 tests, 47 suites, 314 passed, 0 failed.
+- Test count: 348 tests, 54 suites, 348 passed, 0 failed.
 - Check count: 35 checks passed, 0 errors, 0 warnings.
-- All 18 JavaScript files pass syntax validation.
+- All JavaScript files pass syntax validation.
 - Zero external runtime URLs confirmed by automated scan.
 - 0-byte .nojekyll file present for GitHub Pages compatibility.
 
 ### AI-Assisted Development Disclosure
 
-This project was developed with AI assistance. An AI coding agent contributed to code generation, test authoring, and documentation drafting under the direction and review of the developer. All code was tested and verified by the developer before submission. We disclose this in accordance with the hackathon rules allowing AI tools.
+This project was developed by a solo developer with AI assistance. An AI coding agent contributed to code generation, test authoring, and documentation drafting under the developer's direction and review. All code was validated by an automated test suite run locally before submission. We disclose this in accordance with the hackathon rules allowing AI tools.
+
+### Educational Disclaimer
+
+CashLens is an educational tool. Projections and estimates are illustrative only, based on simplified models and historical averages. This is not financial advice.
 
 ### What Makes CashLens Different
 
 - Privacy first: no accounts, no servers, no tracking. Financial data never leaves the browser.
 - Deterministic: seeded algorithms mean every user and every judge sees identical results for the same inputs.
-- Educational: shows not just what is wrong but the exact dollar impact and how to fix it.
+- Educational: shows not just what is wrong but the dollar impact and how to fix it.
 - Accessible: four built-in presets mean judges can evaluate the full pipeline in under 60 seconds without preparing any data.
 
 ### Future Roadmap
