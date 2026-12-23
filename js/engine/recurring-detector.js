@@ -251,34 +251,64 @@ export function detectDuplicateCharges(transactions) {
 }
 
 /**
+ * Categories where a generic "fee" keyword reliably indicates a bank/finance
+ * fee. For any other category, only explicit banking/card fee terms match,
+ * so messages like "Youth Soccer League Fee" (Entertainment) are not flagged.
+ */
+const FEE_CATEGORIES = new Set(['fees', 'banking', 'finance', 'uncategorized']);
+
+/**
+ * Explicit banking/card fee terms. These always indicate a fee leak
+ * regardless of the transaction category.
+ */
+const EXPLICIT_FEE_PATTERNS = [
+  /\boverdraft\b/i,
+  /\batm fee\b/i,
+  /\bannual fee\b/i,
+  /\blate fee\b/i,
+  /\bmaintenance fee\b/i,
+  /\bservice fee\b/i,
+  /\bwire fee\b/i,
+  /\bforeign transaction fee\b/i,
+  /\bbalance transfer fee\b/i,
+  /\bcash advance fee\b/i,
+  /\breturned payment\b/i,
+  /\binsufficient funds\b/i,
+  /\bnsf\b/i
+];
+
+/**
+ * Generic fee words. Only treated as fee leaks when the transaction
+ * category is a fee-like category (Fees, Banking, Finance, Uncategorized).
+ */
+const GENERIC_FEE_PATTERNS = [
+  /\bfee\b/i,
+  /\bpenalty\b/i,
+  /\bsurcharge\b/i,
+  /\bservice charge\b/i,
+  /\bmonthly fee\b/i,
+  /\bmembership fee\b/i,
+  /\btransaction fee\b/i,
+  /\bforeign fee\b/i
+];
+
+/**
  * Check if a description matches fee keywords using word boundaries.
- * Prevents false positives like "BrewHouse Coffee" matching "fee".
- * @param {string} desc - Lowercase description
+ * Prevents false positives like "BrewHouse Coffee" matching "fee" and
+ * "Youth Soccer League Fee" (Entertainment) being misread as a bank fee.
+ * @param {string} desc - Description text
+ * @param {string} category - Transaction category
  * @returns {boolean}
  */
-function matchesFeeKeywords(desc) {
-  // Word-boundary fee patterns. "fee" must be a standalone word.
-  const feePatterns = [
-    /\bfee\b/i,
-    /\boverdraft\b/i,
-    /\bpenalty\b/i,
-    /\bsurcharge\b/i,
-    /\bannual fee\b/i,
-    /\blate fee\b/i,
-    /\batm fee\b/i,
-    /\bmaintenance fee\b/i,
-    /\bservice charge\b/i,
-    /\bmonthly fee\b/i,
-    /\bmembership fee\b/i,
-    /\btransaction fee\b/i,
-    /\bforeign fee\b/i,
-    /\bbalance transfer fee\b/i,
-    /\bcash advance fee\b/i,
-    /\breturned payment\b/i,
-    /\binsufficient funds\b/i,
-    /\bnsf\b/i
-  ];
-  return feePatterns.some(pattern => pattern.test(desc));
+function matchesFeeKeywords(desc, category) {
+  // Explicit banking/card fee terms always match, any category.
+  if (EXPLICIT_FEE_PATTERNS.some(pattern => pattern.test(desc))) return true;
+  // Generic fee words only match for fee-like categories.
+  const cat = (category || '').toLowerCase();
+  if (FEE_CATEGORIES.has(cat)) {
+    return GENERIC_FEE_PATTERNS.some(pattern => pattern.test(desc));
+  }
+  return false;
 }
 
 /**
@@ -298,7 +328,7 @@ export function detectFeeLeaks(transactions) {
     const desc = t.description.toLowerCase();
     const category = (t.category || '').toLowerCase();
 
-    const isFee = matchesFeeKeywords(desc) || category === 'fees';
+    const isFee = matchesFeeKeywords(desc, category) || category === 'fees';
 
     if (isFee) {
       fees.push({
@@ -403,7 +433,24 @@ export function detectFeeLeaks(transactions) {
 export function runFullDetection(transactions) {
   const recurring = detectRecurringCharges(transactions);
   const duplicates = detectDuplicateCharges(transactions);
-  const feeLeaks = detectFeeLeaks(transactions);
+  const rawFeeLeaks = detectFeeLeaks(transactions);
+
+  // --- Cuttable recurring subscriptions ---
+  // Only count Subscription and Entertainment categories as cuttable.
+  const cuttableSubscriptions = recurring.filter(
+    r => r.category === 'Subscription' || r.category === 'Entertainment'
+  );
+
+  // --- Deduplicate fee leaks against cuttable recurring merchants ---
+  // NO transaction/merchant may ever be counted in both buckets. If a
+  // merchant is already counted as a cuttable recurring charge, its fee
+  // leak entries are excluded from all savings math and from the reported
+  // feeLeaks list so the UI stays consistent with the numbers.
+  const cuttableMerchantKeys = new Set(cuttableSubscriptions.map(r => r.merchantKey));
+  const feeLeaks = rawFeeLeaks.filter(f => {
+    const key = extractMerchantKey(f.description);
+    return !cuttableMerchantKeys.has(key);
+  });
 
   // --- One-time recoverable savings (not recurring) ---
   // Duplicate charges are one-time refund claims, not annual recurring savings.
@@ -418,15 +465,18 @@ export function runFullDetection(transactions) {
 
   // --- Recurring monthly savings ---
   // Subscription costs that could be eliminated by cancelling.
-  // Only count Subscription and Entertainment categories as cuttable.
-  const cuttableSubscriptions = recurring.filter(
-    r => r.category === 'Subscription' || r.category === 'Entertainment'
-  );
+  // currentMonthlyCost already reflects post-hike pricing, so the full
+  // cost of cuttable subscriptions is counted here exactly once.
   const monthlySubscriptionCost = cuttableSubscriptions.reduce((sum, r) => sum + r.currentMonthlyCost, 0);
 
-  // Persistent price-hike increases (the delta, not the full cost, to avoid double-counting).
-  // totalPriceIncrease is the per-month increase; annualize by 12.
-  const monthlyPriceHikeIncrease = recurring.reduce((sum, r) => sum + r.totalPriceIncrease, 0);
+  // Persistent price-hike increases from NON-cuttable recurring charges only.
+  // Cuttable subscriptions are already counted at full post-hike cost in
+  // monthlySubscriptionCost, so adding their hike delta here would
+  // double-count it. Non-cuttable charges (utilities, insurance, etc.)
+  // are not in monthlySubscriptionCost, so only their hike delta counts.
+  const monthlyPriceHikeIncrease = recurring
+    .filter(r => r.category !== 'Subscription' && r.category !== 'Entertainment')
+    .reduce((sum, r) => sum + r.totalPriceIncrease, 0);
 
   // Recurring monthly fees (maintenance fees, ATM fees that occur monthly).
   const monthlyRecurringFees = feeLeaks

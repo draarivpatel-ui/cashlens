@@ -10,7 +10,7 @@ import {
   detectFeeLeaks,
   runFullDetection
 } from '../js/engine/recurring-detector.js';
-import { generateYoungProfessional, generateFamilyHousehold, generateHighSchoolSaver } from '../js/engine/presets.js';
+import { generateYoungProfessional, generateFamilyHousehold, generateHighSchoolSaver, generateCollegeStudent } from '../js/engine/presets.js';
 
 // Helper to create a transaction
 function txn(dateStr, description, amount, category = 'Subscription') {
@@ -604,4 +604,222 @@ describe('Savings breakdown: non-overlapping (audit fix)', () => {
     // One-time recoverable should be close to the duplicate amount, not 12x
     assert.ok(summary.oneTimeRecoverableSavings < 100, 'One-time duplicate should not be annualized 12x');
   });
+});
+
+// ---------- Regression tests for R2 review double-counting fixes ----------
+
+describe('R2 Fix 1: generic "fee" keyword is category-gated', () => {
+  test('"Youth Soccer League Fee" (Entertainment) is NOT flagged as a fee leak', () => {
+    const txns = [
+      txn('2025-01-07', 'Youth Soccer League Fee', -85.00, 'Entertainment'),
+      txn('2025-02-07', 'Youth Soccer League Fee', -85.00, 'Entertainment'),
+      txn('2025-03-07', 'Youth Soccer League Fee', -85.00, 'Entertainment'),
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 0, 'Entertainment category with generic "fee" must not be a fee leak');
+  });
+
+  test('generic "fee" still matches when category is Fees', () => {
+    const txns = [txn('2025-01-15', 'Some Generic Fee', -10.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0, 'Fees category should still match generic fee words');
+  });
+
+  test('generic "fee" matches when category is Banking', () => {
+    const txns = [txn('2025-01-15', 'Account Fee', -12.00, 'Banking')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('generic "fee" matches when category is Finance', () => {
+    const txns = [txn('2025-01-15', 'Platform Fee', -8.00, 'Finance')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('generic "fee" matches when category is Uncategorized', () => {
+    const txns = [txn('2025-01-15', 'Mystery Fee', -5.00, 'Uncategorized')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('explicit banking terms match regardless of category', () => {
+    // "Overdraft" on a Shopping transaction is still a bank fee
+    const txns = [txn('2025-01-15', 'Overdraft Protection', -35.00, 'Shopping')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0, 'Explicit banking terms should match any category');
+  });
+
+  test('"Wire Fee" matches even on a non-fee category', () => {
+    const txns = [txn('2025-01-15', 'Wire Fee', -25.00, 'Shopping')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('"Foreign Transaction Fee" matches even on a non-fee category', () => {
+    const txns = [txn('2025-01-15', 'Foreign Transaction Fee', -3.00, 'Travel')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('"Service Fee" matches even on a non-fee category', () => {
+    const txns = [txn('2025-01-15', 'Service Fee', -4.50, 'Shopping')];
+    const fees = detectFeeLeaks(txns);
+    assert.ok(fees.length > 0);
+  });
+
+  test('Family Household preset: soccer fee is not in feeLeaks', () => {
+    const txns = generateFamilyHousehold();
+    const fees = detectFeeLeaks(txns);
+    const soccer = fees.find(f => f.description.includes('Soccer'));
+    assert.ok(!soccer, 'Youth Soccer League Fee must not appear in fee leaks');
+  });
+});
+
+describe('R2 Fix 1: no merchant in both cuttable recurring and fee leaks', () => {
+  const presets = [
+    ['High-School Saver', generateHighSchoolSaver],
+    ['College Student', generateCollegeStudent],
+    ['Young Professional', generateYoungProfessional],
+    ['Family Household', generateFamilyHousehold],
+  ];
+
+  for (const [name, gen] of presets) {
+    test(`${name}: no merchant appears in both buckets`, () => {
+      const { recurring, feeLeaks } = runFullDetection(gen());
+      const cuttable = recurring.filter(
+        r => r.category === 'Subscription' || r.category === 'Entertainment'
+      );
+      const cuttableKeys = new Set(cuttable.map(r => r.merchantKey));
+      for (const fee of feeLeaks) {
+        const key = extractMerchantKey(fee.description);
+        assert.ok(
+          !cuttableKeys.has(key),
+          `Merchant "${fee.description}" (key: "${key}") appears in BOTH cuttable recurring and fee leaks`
+        );
+      }
+    });
+  }
+
+  test('Family Household: "Youth Soccer League Fee" is counted at most once', () => {
+    const { recurring, feeLeaks, summary } = runFullDetection(generateFamilyHousehold());
+
+    // It must be detected as a recurring Entertainment charge
+    const soccerRecurring = recurring.find(r => r.displayName.includes('Soccer'));
+    assert.ok(soccerRecurring, 'Soccer should be detected as a recurring charge');
+    assert.equal(soccerRecurring.category, 'Entertainment');
+
+    // It must NOT appear in fee leaks
+    const soccerFee = feeLeaks.find(f => f.description.includes('Soccer'));
+    assert.ok(!soccerFee, 'Soccer must not appear in fee leaks');
+
+    // The monthly savings must not include the soccer amount twice.
+    // Cuttable subscriptions include soccer at $85/mo. If it were also
+    // counted as a monthly fee leak, monthlyRecurringSavings would be
+    // inflated by another $85.
+    const cuttable = recurring.filter(
+      r => r.category === 'Subscription' || r.category === 'Entertainment'
+    );
+    const expectedSubCost = cuttable.reduce((s, r) => s + r.currentMonthlyCost, 0);
+    // monthlyRecurringSavings = subCost + nonCuttableHikes + monthlyFees
+    // Since soccer is the only Entertainment recurring and there are no
+    // non-cuttable hikes in this preset, and the only remaining fee leak
+    // is a one-time maintenance fee, monthlyRecurringSavings should equal
+    // the cuttable subscription cost exactly.
+    assert.equal(
+      summary.monthlyRecurringSavings,
+      Math.round(expectedSubCost * 100) / 100,
+      'monthlyRecurringSavings should equal cuttable subscription cost (soccer counted once)'
+    );
+  });
+});
+
+describe('R2 Fix 2: price-hike deltas are not double-counted', () => {
+  test('cuttable subscription hike delta is NOT added on top of post-hike cost', () => {
+    // StreamFlix: $10/mo for 2 months, then hikes to $13/mo for 3 months.
+    // currentMonthlyCost = avg of last 3 = $13 (post-hike). totalPriceIncrease = $3.
+    // monthlyRecurringSavings must be $13, NOT $13 + $3 = $16.
+    const txns = [
+      txn('2025-01-05', 'StreamFlix', -10.00, 'Subscription'),
+      txn('2025-02-05', 'StreamFlix', -10.00, 'Subscription'),
+      txn('2025-03-05', 'StreamFlix', -13.00, 'Subscription'),
+      txn('2025-04-05', 'StreamFlix', -13.00, 'Subscription'),
+      txn('2025-05-05', 'StreamFlix', -13.00, 'Subscription'),
+    ];
+    const { summary, recurring } = runFullDetection(txns);
+    assert.equal(recurring.length, 1);
+    assert.equal(recurring[0].currentMonthlyCost, 13.00);
+    assert.equal(recurring[0].totalPriceIncrease, 3.00);
+    assert.equal(
+      summary.monthlyRecurringSavings,
+      13.00,
+      'Hike delta must not be added on top of post-hike currentMonthlyCost'
+    );
+  });
+
+  test('non-cuttable recurring hike delta IS still counted', () => {
+    // A non-cuttable, non-variable category with a price hike: only the
+    // delta counts as savings since the base cost is not cuttable.
+    const txns = [
+      txn('2025-01-05', 'Premium Support Plan', -50.00, 'Other'),
+      txn('2025-02-05', 'Premium Support Plan', -50.00, 'Other'),
+      txn('2025-03-05', 'Premium Support Plan', -65.00, 'Other'),
+      txn('2025-04-05', 'Premium Support Plan', -65.00, 'Other'),
+      txn('2025-05-05', 'Premium Support Plan', -65.00, 'Other'),
+    ];
+    const { summary, recurring } = runFullDetection(txns);
+    assert.equal(recurring.length, 1);
+    assert.equal(recurring[0].totalPriceIncrease, 15.00);
+    // Non-cuttable: base cost not in monthlySubscriptionCost, only the
+    // $15 hike delta counts toward savings.
+    assert.equal(summary.monthlyRecurringSavings, 15.00);
+  });
+
+  const presets = [
+    ['High-School Saver', generateHighSchoolSaver],
+    ['College Student', generateCollegeStudent],
+    ['Young Professional', generateYoungProfessional],
+    ['Family Household', generateFamilyHousehold],
+  ];
+
+  for (const [name, gen] of presets) {
+    test(`${name}: monthlyRecurringSavings does not double-count hikes`, () => {
+      const { recurring, feeLeaks, summary } = runFullDetection(gen());
+
+      const cuttable = recurring.filter(
+        r => r.category === 'Subscription' || r.category === 'Entertainment'
+      );
+      const monthlySubscriptionCost = cuttable.reduce((s, r) => s + r.currentMonthlyCost, 0);
+
+      const nonCuttableHikeDelta = recurring
+        .filter(r => r.category !== 'Subscription' && r.category !== 'Entertainment')
+        .reduce((s, r) => s + r.totalPriceIncrease, 0);
+
+      const monthlyFees = feeLeaks
+        .filter(f => f.frequency === 'monthly' || f.frequency === 'frequent')
+        .reduce((s, f) => s + (f.annualizedImpact / 12), 0);
+
+      const expected = Math.round(
+        (monthlySubscriptionCost + nonCuttableHikeDelta + monthlyFees) * 100
+      ) / 100;
+
+      assert.equal(
+        summary.monthlyRecurringSavings,
+        expected,
+        'monthlyRecurringSavings must equal subCost + nonCuttableHikes + monthlyFees (no double-count)'
+      );
+
+      // Additionally: the cuttable hike delta must NOT be separately added.
+      // If it were, monthlyRecurringSavings would exceed expected by that amount.
+      const cuttableHikeDelta = cuttable.reduce((s, r) => s + r.totalPriceIncrease, 0);
+      if (cuttableHikeDelta > 0) {
+        const inflated = Math.round((expected + cuttableHikeDelta) * 100) / 100;
+        assert.notEqual(
+          summary.monthlyRecurringSavings,
+          inflated,
+          'Cuttable hike delta must not be added on top of post-hike cost'
+        );
+      }
+    });
+  }
 });

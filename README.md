@@ -129,7 +129,7 @@ Then open http://localhost:8080 in your browser.
 npm test
 ```
 
-Result: 348 tests across 54 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
+Result: 369 tests across 57 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
 
 ## Checks
 
