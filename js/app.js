@@ -33,6 +33,7 @@ import {
 import { renderCashFlowChart, formatCurrencyFull } from './charts/cashflow-chart.js';
 import { renderCategoryChart, renderCategoryDonut } from './charts/category-chart.js';
 import { renderCompoundFanChart, renderComparisonChart } from './charts/compound-chart.js';
+import { computeTakeaway } from './takeaway.js';
 
 // ---------- Application State ----------
 const state = {
@@ -115,6 +116,7 @@ function initTheme() {
 function initStepNav() {
   $$('.step-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (demoState.active) stopDemo();
       const step = parseInt(btn.dataset.step, 10);
       if (canNavigateToStep(step)) {
         goToStep(step);
@@ -158,6 +160,101 @@ function goToStep(step) {
 
   // Scroll to top of main content
   $('.main-content').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ---------- Guided Demo Walkthrough ----------
+const demoState = {
+  active: false,
+  timer: null,
+  stepIndex: 0,
+  steps: [1, 2, 3, 4, 5]
+};
+
+function initDemoButton() {
+  const btn = $('#demoBtn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    if (demoState.active) {
+      stopDemo();
+    } else {
+      startDemo();
+    }
+  });
+}
+
+function startDemo() {
+  stopDemo();
+  demoState.active = true;
+  demoState.stepIndex = 0;
+  const btn = $('#demoBtn');
+  if (btn) {
+    btn.textContent = 'Stop demo';
+    btn.classList.add('playing');
+  }
+  runDemoStep();
+}
+
+function stopDemo() {
+  demoState.active = false;
+  if (demoState.timer) {
+    clearTimeout(demoState.timer);
+    demoState.timer = null;
+  }
+  clearDemoHighlight();
+  const btn = $('#demoBtn');
+  if (btn) {
+    btn.textContent = 'Show me';
+    btn.classList.remove('playing');
+  }
+}
+
+function clearDemoHighlight() {
+  $$('.demo-highlight').forEach(el => el.classList.remove('demo-highlight'));
+}
+
+function runDemoStep() {
+  if (!demoState.active) return;
+
+  const step = demoState.steps[demoState.stepIndex];
+  if (!step || !canNavigateToStep(step)) {
+    stopDemo();
+    return;
+  }
+
+  goToStep(step);
+  highlightDemoInsight(step);
+
+  demoState.stepIndex++;
+  if (demoState.stepIndex >= demoState.steps.length) {
+    demoState.timer = setTimeout(() => stopDemo(), 3000);
+    return;
+  }
+  demoState.timer = setTimeout(() => runDemoStep(), 3500);
+}
+
+function highlightDemoInsight(step) {
+  clearDemoHighlight();
+  let target = null;
+
+  if (step === 1) {
+    target = $('#dataSummary') || $('#presetGrid');
+  } else if (step === 2) {
+    target = $('#step2Content .stat-row') || $('#step2Content .callout');
+  } else if (step === 3) {
+    target = $('#step3Content .stat-row') || $('#step3Content .callout');
+  } else if (step === 4) {
+    target = $('#debtResults .stat-row') || $('#debtResults .callout');
+  } else if (step === 5) {
+    target = $('#goalResults .stat-row') || $('#goalResults .callout');
+  }
+
+  if (!target) {
+    target = $(`#step${step} .stat-row`) || $(`#step${step} .callout`) || $(`#step${step} .card`);
+  }
+  if (target) {
+    target.classList.add('demo-highlight');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 }
 
 // ---------- Step 1: Data Source ----------
@@ -248,6 +345,7 @@ function clearUploadMessage() {
 }
 
 function selectPreset(presetId) {
+  if (demoState.active) stopDemo();
   $$('.preset-card').forEach(c => c.classList.remove('selected'));
   $(`.preset-card[data-preset-id="${presetId}"]`)?.classList.add('selected');
 
@@ -269,6 +367,7 @@ function selectPreset(presetId) {
 }
 
 function handleFileUpload(file) {
+  if (demoState.active) stopDemo();
   const reader = new FileReader();
   reader.onload = (e) => {
     const text = e.target.result;
@@ -454,6 +553,36 @@ function runAnalysis() {
       inflationRate: state.goalParams.inflationRate
     })
   };
+
+  renderVerdictBanner();
+}
+
+// ---------- Live Verdict Banner ----------
+function renderVerdictBanner() {
+  const banner = $('#verdictBanner');
+  const headlineEl = $('#verdictHeadline');
+  const itemsEl = $('#verdictItems');
+  if (!banner || !headlineEl || !itemsEl) return;
+
+  const takeaway = computeTakeaway({
+    detection: state.detection,
+    forecast: state.forecast,
+    debtComparison: state.debtComparison,
+    compoundData: state.compoundData,
+    debts: state.debts,
+    presetName: state.presetName
+  });
+
+  banner.className = `verdict-banner tone-${takeaway.tone}`;
+  headlineEl.textContent = takeaway.headline;
+
+  itemsEl.innerHTML = takeaway.items.map(item => `
+    <div class="verdict-item tone-${item.tone}">
+      <div class="verdict-item-label">${escapeHtml(item.label)}</div>
+      <div class="verdict-item-value">${escapeHtml(item.value)}</div>
+      <div class="verdict-item-detail">${escapeHtml(item.detail)}</div>
+    </div>
+  `).join('');
 }
 
 // ---------- Step 2: Subscription Creep ----------
@@ -1330,6 +1459,7 @@ function init() {
   initTheme();
   initStepNav();
   initStep1();
+  initDemoButton();
   registerServiceWorker();
 
   // Instant first-10-seconds live state: pre-select Young Professional,

@@ -4,13 +4,14 @@
  * Zero external URLs cached. Everything is same-origin.
  */
 
-const CACHE_NAME = 'cashlens-v3';
+const CACHE_NAME = 'cashlens-v4';
 
 const ASSETS = [
   './',
   './index.html',
   './css/styles.css',
   './js/app.js',
+  './js/takeaway.js',
   './js/engine/csv-parser.js',
   './js/engine/presets.js',
   './js/engine/recurring-detector.js',
