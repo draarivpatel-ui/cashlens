@@ -51,6 +51,33 @@ export function daysBetween(a, b) {
 }
 
 /**
+ * Return the modal (most frequent) category across a merchant group.
+ * Missing categories count as 'Subscription'. Ties break deterministically
+ * toward the category of the chronologically first transaction, so the
+ * result depends only on date order, never on input ordering.
+ *
+ * @param {Array} txns - Transactions for one merchant, sorted by date
+ * @returns {string} The most frequent category in the group
+ */
+export function modalCategory(txns) {
+  const counts = new Map();
+  for (const t of txns) {
+    const c = t.category || 'Subscription';
+    counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  let best = 'Subscription';
+  let bestCount = 0;
+  for (const t of txns) {
+    const c = t.category || 'Subscription';
+    if (counts.get(c) > bestCount) {
+      best = c;
+      bestCount = counts.get(c);
+    }
+  }
+  return best;
+}
+
+/**
  * Detect recurring charges in a set of transactions.
  * Groups by merchant key, finds charges that repeat at roughly monthly intervals.
  *
@@ -107,8 +134,10 @@ export function detectRecurringCharges(transactions, options = {}) {
     const maxAmount = Math.max(...amounts);
 
     // Detect price hikes: compare first vs last, or find step increases
-    // Pass category so variable-amount categories (utilities etc.) are excluded
-    const category = txns[0].category || 'Subscription';
+    // Pass category so variable-amount categories (utilities etc.) are excluded.
+    // Use the modal category across the merchant group so a single
+    // mis-categorized transaction cannot skew the whole group.
+    const category = modalCategory(txns);
     const priceHikes = detectPriceHikes(txns, category);
 
     // Calculate current monthly cost:

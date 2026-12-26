@@ -4,7 +4,7 @@
  * Zero external URLs cached. Everything is same-origin.
  */
 
-const CACHE_NAME = 'cashlens-v5';
+const CACHE_NAME = 'cashlens-v6';
 
 const ASSETS = [
   './',
@@ -53,22 +53,37 @@ self.addEventListener('fetch', (event) => {
   // navigations (including query-string URLs) always load the app.
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      caches.match('./index.html').then((cached) => cached || fetch(event.request))
+      caches.open(CACHE_NAME)
+        .then((cache) => cache.match('./index.html', { ignoreSearch: true }))
+        .then((cached) => cached || fetch(event.request))
     );
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
+  // Build the full response promise synchronously during dispatch so that
+  // event.waitUntil() is registered at dispatch time (never inside a
+  // .then()). All cache reads are scoped to this worker's own cache, and
+  // ignoreSearch lets query-string URLs match their cached asset.
+  const responsePromise = caches.open(CACHE_NAME)
+    .then((cache) => cache.match(event.request, { ignoreSearch: true }))
+    .then((cached) => {
+      if (cached) return { response: cached, cacheWrite: null };
       return fetch(event.request).then((response) => {
+        let cacheWrite = null;
         // Cache successful same-origin GET responses only
         if (response && response.ok && event.request.method === 'GET' && new URL(event.request.url).origin === self.location.origin) {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          cacheWrite = caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
-        return response;
-      }).catch(() => Response.error());
+        return { response, cacheWrite };
+      });
     })
-  );
+    .catch(() => ({ response: Response.error(), cacheWrite: null }));
+
+  // Registered synchronously during fetch dispatch: keeps the worker alive
+  // until any runtime cache write settles (resolves immediately when the
+  // response came from cache or nothing was written).
+  event.waitUntil(responsePromise.then((result) => result.cacheWrite));
+
+  event.respondWith(responsePromise.then((result) => result.response));
 });

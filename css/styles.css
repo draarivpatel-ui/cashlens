@@ -442,7 +442,7 @@ code {
 
 /* ---------- Upload Zone ---------- */
 .upload-zone {
-  border: 2px dashed var(--border-color);
+  border: 2px dashed var(--border-input);
   border-radius: var(--radius-lg);
   padding: 48px 24px;
   text-align: center;

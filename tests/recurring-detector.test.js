@@ -4,6 +4,7 @@ import {
   normalizeDescription,
   extractMerchantKey,
   daysBetween,
+  modalCategory,
   detectRecurringCharges,
   detectPriceHikes,
   detectDuplicateCharges,
@@ -194,6 +195,61 @@ describe('detectRecurringCharges', () => {
     assert.ok(streamflix, 'Should find StreamFlix');
     assert.ok(streamflix.hasPriceHike, 'StreamFlix should have price hikes');
     assert.ok(streamflix.priceHikes.length >= 2, 'Should have at least 2 hikes');
+  });
+});
+
+describe('modalCategory (v6 audit fix)', () => {
+  test('returns the most frequent category in a merchant group', () => {
+    const txns = [
+      txn('2025-01-01', 'StreamCo Monthly', -10, 'Dining'),
+      txn('2025-01-31', 'StreamCo Monthly', -10, 'Subscription'),
+      txn('2025-03-02', 'StreamCo Monthly', -10, 'Subscription'),
+    ];
+    assert.equal(modalCategory(txns), 'Subscription');
+  });
+
+  test('breaks ties deterministically toward the earliest transaction', () => {
+    const txns = [
+      txn('2025-01-01', 'StreamCo Monthly', -10, 'Entertainment'),
+      txn('2025-01-31', 'StreamCo Monthly', -10, 'Subscription'),
+    ];
+    assert.equal(modalCategory(txns), 'Entertainment');
+  });
+
+  test('treats missing categories as Subscription', () => {
+    const txns = [
+      txn('2025-01-01', 'StreamCo Monthly', -10, null),
+      txn('2025-01-31', 'StreamCo Monthly', -10, 'Dining'),
+    ];
+    assert.equal(modalCategory(txns), 'Subscription');
+  });
+
+  test('detectRecurringCharges uses the modal category for mixed groups', () => {
+    const txns = [
+      txn('2025-01-01', 'StreamCo Monthly', -10, 'Dining'),
+      txn('2025-01-31', 'StreamCo Monthly', -10, 'Subscription'),
+      txn('2025-03-02', 'StreamCo Monthly', -12, 'Subscription'),
+    ];
+    const result = detectRecurringCharges(txns);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].category, 'Subscription');
+    // Majority Subscription means price-hike detection applies to the group,
+    // even though the chronologically first transaction says Dining.
+    assert.equal(result[0].hasPriceHike, true);
+  });
+
+  test('modal category is deterministic regardless of input order', () => {
+    const mk = (d, amt, cat) => txn(d, 'StreamCo Monthly', amt, cat);
+    const a = [
+      mk('2025-01-01', -10, 'Subscription'),
+      mk('2025-01-31', -10, 'Dining'),
+      mk('2025-03-02', -10, 'Subscription'),
+    ];
+    const b = [a[2], a[0], a[1]];
+    const catA = detectRecurringCharges(a)[0].category;
+    const catB = detectRecurringCharges(b)[0].category;
+    assert.equal(catA, 'Subscription');
+    assert.equal(catB, catA);
   });
 });
 

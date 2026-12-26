@@ -56,14 +56,14 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 - Fully deterministic engine using seeded pseudo-random number generation.
 - Hand-built interactive SVG charts (cash-flow bars, category donut, compound fan chart).
 - Light and dark theme with responsive layout at 390px and 1280px.
-- Service worker enables full offline functionality after first visit.
-- 441 unit tests across 69 suites, all passing.
+- Service worker enables full offline functionality after first visit (cashlens-v6 cache, scoped cache reads, waitUntil-guarded cache writes).
+- 461 unit tests across 72 suites, all passing.
 - Automated check script validates syntax, zero external URLs, and required files.
 
 ### Verification
 
-- Test count: 441 tests, 69 suites, 441 passed, 0 failed.
-- Check count: 37 checks passed, 0 errors, 0 warnings.
+- Test count: 461 tests, 72 suites, 461 passed, 0 failed.
+- Check count: 39 checks passed, 0 errors, 0 warnings.
 - All JavaScript files pass syntax validation.
 - Zero external runtime URLs confirmed by automated scan.
 - 0-byte .nojekyll file present for GitHub Pages compatibility.

@@ -89,7 +89,7 @@ https://youtu.be/titYI2LvFxw
 cashlens/
   .nojekyll                  (0 bytes, for GitHub Pages)
   index.html                 (main page)
-  sw.js                      (service worker for offline support)
+  sw.js                      (service worker, cashlens-v6 cache, offline support)
   package.json               (npm scripts for test and check)
   LICENSE                    (MIT license)
   css/
@@ -116,6 +116,8 @@ cashlens/
     compound-simulator.test.js
     export.test.js
     takeaway.test.js
+    sw.test.js
+    contrast.test.js
   scripts/
     check.js                 (syntax, URL, and file checks)
 ```
@@ -136,7 +138,7 @@ Then open http://localhost:8080 in your browser.
 npm test
 ```
 
-Result: 441 tests across 69 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, export formats, CSV formula-injection neutralization, and verdict banner computation.
+Result: 461 tests across 72 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, modal category selection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, export formats, CSV formula-injection neutralization, verdict banner computation, service worker caching behavior, and upload-zone border contrast.
 
 ## Checks
 
@@ -145,6 +147,8 @@ npm run check
 ```
 
 Validates JavaScript syntax on all JS files, confirms zero external runtime URLs in JS/HTML/CSS, scans for dangerous patterns (eval, Function constructor, document.write), verifies the 0-byte .nojekyll file, and confirms all required files exist.
+
+Result: 39 checks passed, 0 errors, 0 warnings (22 JS files syntax-checked).
 
 ## Determinism
 
