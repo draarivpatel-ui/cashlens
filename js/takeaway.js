@@ -11,7 +11,8 @@
  * @returns {string}
  */
 function fmt(n) {
-  const rounded = Math.round(n * 100) / 100;
+  const safe = Number.isFinite(n) ? n : 0;
+  const rounded = Math.round(safe * 100) / 100;
   return rounded.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
 
@@ -21,11 +22,12 @@ function fmt(n) {
  * @returns {string}
  */
 function fmtCompact(n) {
-  const abs = Math.abs(n);
-  const sign = n < 0 ? '-' : '';
+  const safe = Number.isFinite(n) ? n : 0;
+  const abs = Math.abs(safe);
+  const sign = safe < 0 ? '-' : '';
   if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(2)}M`;
   if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
-  return fmt(n);
+  return fmt(safe);
 }
 
 /**
@@ -48,9 +50,15 @@ export function computeTakeaway({ detection, forecast, debtComparison, compoundD
   const items = [];
 
   // ---------- Item 1: Subscription creep & fee leaks ----------
-  const monthlyLeak = detection?.summary?.monthlyRecurringSavings ?? 0;
-  const annualLeak = detection?.summary?.annualRecurringSavings ?? 0;
-  const oneTimeRecoverable = detection?.summary?.oneTimeRecoverableSavings ?? 0;
+  // Use annualized monthly equivalent (annualRecurringSavings / 12) so /mo, /yr,
+  // and compound leak-redirect projections use the exact same figure as app.js.
+  const annualLeak = Number.isFinite(detection?.summary?.annualRecurringSavings)
+    ? detection.summary.annualRecurringSavings
+    : 0;
+  const monthlyLeak = Math.round((annualLeak / 12) * 100) / 100;
+  const oneTimeRecoverable = Number.isFinite(detection?.summary?.oneTimeRecoverableSavings)
+    ? detection.summary.oneTimeRecoverableSavings
+    : 0;
   const priceHikeCount = detection?.summary?.totalPriceHikes ?? 0;
   const subCount = detection?.summary?.totalSubscriptions ?? 0;
 
@@ -96,11 +104,14 @@ export function computeTakeaway({ detection, forecast, debtComparison, compoundD
         tone: 'danger'
       });
     } else if (endingDelta >= 0) {
+      const runwayText = Number.isFinite(forecast.emergencyRunwayMonths)
+        ? ` Emergency runway: ${forecast.emergencyRunwayMonths.toFixed(1)} months.`
+        : '';
       items.push({
         key: 'cashflow',
         label: '12-Month Cash-Flow Forecast',
         value: `+${fmt(endingDelta)}`,
-        detail: `Projected to end the year at ${fmt(forecast.endingBalance)}, a gain of ${fmt(endingDelta)} over the starting ${fmt(forecast.startingBalance)}. Emergency runway: ${forecast.emergencyRunwayMonths.toFixed(1)} months.`,
+        detail: `Projected to end the year at ${fmt(forecast.endingBalance)}, a gain of ${fmt(endingDelta)} over the starting ${fmt(forecast.startingBalance)}.${runwayText}`,
         tone: 'success'
       });
     } else {
@@ -128,15 +139,17 @@ export function computeTakeaway({ detection, forecast, debtComparison, compoundD
         tone: 'danger'
       });
     } else {
-      const saved = Math.abs(comp.interestSavedWithAvalanche);
-      const winner = comp.recommendedStrategy === 'avalanche' ? 'Avalanche' : 'Snowball';
-      const monthsSaved = Math.abs(comp.monthsSavedWithAvalanche);
+      const saved = Math.abs(comp.interestSavedWithAvalanche || 0);
+      const isAvalanche = comp.recommendedStrategy === 'avalanche';
+      const winner = isAvalanche ? 'Avalanche' : 'Snowball';
+      const rawMonthsDiff = Number.isFinite(comp.monthsSavedWithAvalanche) ? comp.monthsSavedWithAvalanche : 0;
+      const winnerMonthsSaved = isAvalanche ? rawMonthsDiff : -rawMonthsDiff;
       const detailParts = [`${winner} method recommended`];
       if (saved > 0) {
         detailParts.push(`saves ${fmt(saved)} in interest vs the alternative`);
       }
-      if (monthsSaved > 0) {
-        detailParts.push(`pays off ${monthsSaved} month${monthsSaved === 1 ? '' : 's'} sooner`);
+      if (winnerMonthsSaved > 0) {
+        detailParts.push(`pays off ${winnerMonthsSaved} month${winnerMonthsSaved === 1 ? '' : 's'} sooner`);
       }
       items.push({
         key: 'debt',

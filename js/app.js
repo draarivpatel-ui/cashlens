@@ -862,12 +862,14 @@ function renderStep4() {
     state.debts.push({ name: 'New Debt', balance: 1000, apr: 15, minPayment: 50 });
     state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
     renderStep4();
+    renderVerdictBanner();
   });
 
   $('#calculateDebtBtn').addEventListener('click', () => {
     readDebtInputs();
     state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
     renderDebtResults();
+    renderVerdictBanner();
   });
 
   bindDebtRowEvents();
@@ -900,6 +902,7 @@ function bindDebtRowEvents() {
       state.debts.splice(index, 1);
       state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
       renderStep4();
+      renderVerdictBanner();
     });
   });
 }
@@ -1114,6 +1117,7 @@ function renderStep5() {
     };
 
     renderGoalResults();
+    renderVerdictBanner();
   });
 
   bindStepActions(container);

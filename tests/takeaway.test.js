@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { computeTakeaway } from '../js/takeaway.js';
 import { runFullDetection } from '../js/engine/recurring-detector.js';
 import { forecastCashFlow, comparePayoffStrategies } from '../js/engine/forecaster.js';
@@ -352,6 +353,73 @@ describe('computeTakeaway: edge cases', () => {
     const result = computeTakeaway({});
     assert.ok(typeof result.headline === 'string');
     assert.ok(['danger', 'warning', 'success', 'info'].includes(result.tone));
+  });
+
+  test('reconciles monthly and annual leak totals when annual fees are present', () => {
+    const detection = {
+      summary: {
+        monthlyRecurringSavings: 15.99,
+        annualRecurringSavings: 311.88, // 15.99*12 + $120 annual fee => $25.99/mo
+        oneTimeRecoverableSavings: 0,
+        totalPriceHikes: 0,
+        totalSubscriptions: 1
+      }
+    };
+    const monthlyLeak = Math.round((detection.summary.annualRecurringSavings / 12) * 100) / 100;
+    const compoundData = {
+      leakImpact: calculateLeakRedirectImpact({
+        monthlyLeakAmount: monthlyLeak,
+        baseMonthlyContribution: 200,
+        years: 10,
+        annualRate: 7,
+        inflationRate: 2.5,
+        currentSavings: 0
+      })
+    };
+
+    const result = computeTakeaway({
+      detection,
+      forecast: null,
+      debtComparison: null,
+      compoundData,
+      debts: [],
+      presetName: 'Annual Fee Test'
+    });
+
+    const leaksItem = result.items.find(i => i.key === 'leaks');
+    const surplusItem = result.items.find(i => i.key === 'debt');
+    assert.equal(leaksItem.value, '$25.99/mo');
+    assert.match(leaksItem.detail, /\$25\.99\/mo \(\$311\.88\/yr\)/);
+    assert.match(surplusItem.detail, /Redirecting \$25\.99\/mo/);
+  });
+
+  test('guards non-finite numbers and missing emergencyRunwayMonths without NaN', () => {
+    const result = computeTakeaway({
+      detection: { summary: { annualRecurringSavings: Number.NaN } },
+      forecast: { startingBalance: 1000, endingBalance: 1500, minBalance: 900, minBalanceMonthName: 'Feb' },
+      debtComparison: {
+        comparison: {
+          unpayable: false,
+          recommendedStrategy: 'avalanche',
+          interestSavedWithAvalanche: 120,
+          monthsSavedWithAvalanche: -2
+        }
+      },
+      compoundData: null,
+      debts: [{ name: 'Card', balance: 1000, apr: 20, minPayment: 40 }],
+      presetName: 'Guard Test'
+    });
+
+    const allText = [result.headline, ...result.items.map(i => `${i.label} ${i.value} ${i.detail}`)].join(' ');
+    assert.ok(!allText.includes('NaN'), `must never output NaN: ${allText}`);
+    const debtItem = result.items.find(i => i.key === 'debt');
+    assert.ok(!debtItem.detail.includes('sooner'), 'must not attribute negative monthsSaved to winner');
+  });
+
+  test('app.js re-renders verdict banner after debt and goal edits', () => {
+    const appSrc = fs.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+    const calls = appSrc.match(/renderVerdictBanner\(\)/g) || [];
+    assert.ok(calls.length >= 5, `expected renderVerdictBanner() in runAnalysis + debt/goal handlers, found ${calls.length}`);
   });
 
   test('no em dashes or en dashes in any output text', () => {
