@@ -49,6 +49,99 @@ describe('csvEscape', () => {
   });
 });
 
+describe('csvEscape formula injection neutralization', () => {
+  test('neutralizes leading equals sign', () => {
+    assert.equal(csvEscape('=cmd|/c calc!A1'), "'=cmd|/c calc!A1");
+    assert.equal(csvEscape('=1+1'), "'=1+1");
+    assert.equal(csvEscape('=HYPERLINK("http://evil.example","click")'), "\"'=HYPERLINK(\"\"http://evil.example\"\",\"\"click\"\")\"");
+  });
+
+  test('neutralizes leading plus sign', () => {
+    assert.equal(csvEscape('+SUM(A1:A2)'), "'+SUM(A1:A2)");
+    assert.equal(csvEscape('+cmd'), "'+cmd");
+  });
+
+  test('neutralizes leading minus sign in strings', () => {
+    assert.equal(csvEscape('-1+2'), "'-1+2");
+    assert.equal(csvEscape('-cmd'), "'-cmd");
+  });
+
+  test('neutralizes leading at sign', () => {
+    assert.equal(csvEscape('@eval(x)'), "'@eval(x)");
+    assert.equal(csvEscape('@SUM(A1)'), "'@SUM(A1)");
+  });
+
+  test('neutralizes formula triggers after leading spaces', () => {
+    assert.equal(csvEscape('  =1+1'), "'  =1+1");
+    assert.equal(csvEscape('   +SUM(A1)'), "'   +SUM(A1)");
+  });
+
+  test('neutralizes formula triggers after leading tabs', () => {
+    assert.equal(csvEscape('\t=1+1'), "'\t=1+1");
+    assert.equal(csvEscape('\t-1+2'), "'\t-1+2");
+  });
+
+  test('neutralizes strings starting with tab or CR', () => {
+    assert.equal(csvEscape('\thello'), "'\thello");
+    assert.equal(csvEscape('\rhello'), "'\rhello");
+  });
+
+  test('does not neutralize JS numbers (real numeric amounts)', () => {
+    assert.equal(csvEscape(-50), '-50');
+    assert.equal(csvEscape(-1.5), '-1.5');
+    assert.equal(csvEscape(0), '0');
+    assert.equal(csvEscape(42), '42');
+    assert.equal(csvEscape(3.14), '3.14');
+  });
+
+  test('does not neutralize normal text', () => {
+    assert.equal(csvEscape('hello'), 'hello');
+    assert.equal(csvEscape('Coffee Shop'), 'Coffee Shop');
+    assert.equal(csvEscape('a-b'), 'a-b');
+    assert.equal(csvEscape('a=b'), 'a=b');
+    assert.equal(csvEscape('price is $5'), 'price is $5');
+  });
+
+  test('does not neutralize empty or whitespace-only strings', () => {
+    assert.equal(csvEscape(''), '');
+    assert.equal(csvEscape('   '), '   ');
+  });
+
+  test('RFC 4180 quoting still works after neutralization', () => {
+    assert.equal(csvEscape('=foo,bar'), "\"'=foo,bar\"");
+    assert.equal(csvEscape('normal, text'), '"normal, text"');
+    assert.equal(csvEscape('say "hi"'), '"say ""hi"""');
+  });
+
+  test('round-trips through parseCSV without errors', async () => {
+    const { parseCSV } = await import('../js/engine/csv-parser.js');
+    const hostile = [
+      { dateStr: '2025-01-01', description: '=cmd|/c calc!A1', amount: -50, category: 'Other', type: 'debit' },
+      { dateStr: '2025-01-02', description: '+SUM(A1:A2)', amount: -10, category: 'Other', type: 'debit' },
+      { dateStr: '2025-01-03', description: 'Normal Coffee', amount: -5, category: 'Dining', type: 'debit' }
+    ];
+    const csv = exportTransactionsCSV(hostile);
+    const { transactions, errors } = parseCSV(csv);
+    assert.equal(errors.length, 0);
+    assert.equal(transactions.length, 3);
+  });
+
+  test('exportTransactionsCSV neutralizes hostile descriptions', () => {
+    const hostile = [
+      { dateStr: '2025-01-01', description: '=HYPERLINK("http://evil.example","click")', amount: -50, category: 'Other', type: 'debit' },
+      { dateStr: '2025-01-02', description: '@eval(x)', amount: -10, category: 'Other', type: 'debit' },
+      { dateStr: '2025-01-03', description: '  -1+2', amount: -5, category: 'Other', type: 'debit' }
+    ];
+    const csv = exportTransactionsCSV(hostile);
+    assert.ok(csv.includes("'=HYPERLINK"));
+    assert.ok(csv.includes("'@eval(x)"));
+    assert.ok(csv.includes("'  -1+2"));
+    // Numeric amount column must NOT be prefixed
+    const lines = csv.split('\n');
+    assert.ok(lines[1].includes(',-50,'), 'amount -50 should stay numeric');
+  });
+});
+
 describe('toCSV', () => {
   test('converts array of objects to CSV', () => {
     const rows = [

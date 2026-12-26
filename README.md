@@ -36,6 +36,7 @@ https://youtu.be/titYI2LvFxw
 - Supports income and expense growth rate adjustments
 - Editable starting balance input for personalized forecasts
 - Interactive SVG chart with income bars, expense bars, and balance line
+- Averages are computed over months present in the data; if a uploaded CSV has calendar gaps (e.g. a missing month), the average reflects only the months with transactions, not the full calendar span
 
 ### 3. Debt-Payoff Snowball vs Avalanche Comparison
 
@@ -43,7 +44,7 @@ https://youtu.be/titYI2LvFxw
 - Avalanche method: pays highest APR first for maximum interest savings
 - Interest saved and months saved between strategies
 - Interactive debt editor with add and remove support
-- Per-preset realistic debt scenarios where Avalanche genuinely saves over Snowball
+- Per-preset realistic debt scenarios; Avalanche saves interest on multi-debt presets with divergent APR/balance orders (Young Professional, Family Household), while College Student matches Snowball exactly and High School Saver starts debt-free
 - Payoff order visualization for both strategies
 - Clear recommendation with reasoning
 
@@ -95,6 +96,7 @@ cashlens/
     styles.css               (all styles, light and dark theme)
   js/
     app.js                   (main application logic and UI wiring)
+    takeaway.js              (verdict banner computation)
     engine/
       csv-parser.js          (CSV parsing and transaction categorization)
       presets.js             (four deterministic 6-month preset datasets)
@@ -113,6 +115,7 @@ cashlens/
     forecaster.test.js
     compound-simulator.test.js
     export.test.js
+    takeaway.test.js
   scripts/
     check.js                 (syntax, URL, and file checks)
 ```
@@ -133,7 +136,7 @@ Then open http://localhost:8080 in your browser.
 npm test
 ```
 
-Result: 428 tests across 68 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
+Result: 441 tests across 69 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, export formats, CSV formula-injection neutralization, and verdict banner computation.
 
 ## Checks
 

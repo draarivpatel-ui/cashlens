@@ -4,7 +4,7 @@
  * Zero external URLs cached. Everything is same-origin.
  */
 
-const CACHE_NAME = 'cashlens-v4';
+const CACHE_NAME = 'cashlens-v5';
 
 const ASSETS = [
   './',
@@ -49,17 +49,26 @@ self.addEventListener('activate', (event) => {
 
 // Fetch: serve from cache, fall back to network
 self.addEventListener('fetch', (event) => {
+  // Navigation requests: serve the app shell from cache so offline
+  // navigations (including query-string URLs) always load the app.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      caches.match('./index.html').then((cached) => cached || fetch(event.request))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
         // Cache successful same-origin GET responses only
-        if (response && response.ok && event.request.method === 'GET' && event.request.url.startsWith(self.location.origin)) {
+        if (response && response.ok && event.request.method === 'GET' && new URL(event.request.url).origin === self.location.origin) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return response;
-      });
+      }).catch(() => Response.error());
     })
   );
 });

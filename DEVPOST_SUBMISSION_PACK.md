@@ -42,7 +42,7 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 
 2. Cash-Flow Forecaster: Projects 12 months of cash flow, identifies the minimum balance trough, and calculates emergency-fund runway in months. Editable starting balance for personalized forecasts.
 
-3. Debt Payoff Comparator: Compares snowball vs avalanche strategies with interest saved and payoff timeline for each. Per-preset debt scenarios demonstrate genuine Avalanche savings.
+3. Debt Payoff Comparator: Compares snowball vs avalanche strategies with interest saved and payoff timeline for each. Multi-debt presets with divergent APR/balance orders demonstrate genuine Avalanche savings.
 
 4. Compound Goal Simulator: Models savings under inflation with HYSA vs index-fund returns and deterministic P10, P50, P90 quantile bands. Shows the impact of redirecting detected leaks into savings.
 
@@ -57,12 +57,12 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 - Hand-built interactive SVG charts (cash-flow bars, category donut, compound fan chart).
 - Light and dark theme with responsive layout at 390px and 1280px.
 - Service worker enables full offline functionality after first visit.
-- 428 unit tests across 68 suites, all passing.
+- 441 unit tests across 69 suites, all passing.
 - Automated check script validates syntax, zero external URLs, and required files.
 
 ### Verification
 
-- Test count: 428 tests, 68 suites, 428 passed, 0 failed.
+- Test count: 441 tests, 69 suites, 441 passed, 0 failed.
 - Check count: 37 checks passed, 0 errors, 0 warnings.
 - All JavaScript files pass syntax validation.
 - Zero external runtime URLs confirmed by automated scan.

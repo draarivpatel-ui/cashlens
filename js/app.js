@@ -105,6 +105,7 @@ function initTheme() {
   document.documentElement.setAttribute('data-theme', theme);
 
   $('#themeToggle').addEventListener('click', () => {
+    if (demoState.active) stopDemo();
     const current = document.documentElement.getAttribute('data-theme');
     const next = current === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
@@ -1465,6 +1466,13 @@ function init() {
   initStep1();
   initDemoButton();
   registerServiceWorker();
+
+  // Cancel the demo on any manual pointer interaction outside the demo button
+  document.addEventListener('pointerdown', (e) => {
+    if (demoState.active && !e.target.closest('#demoBtn')) {
+      stopDemo();
+    }
+  }, true);
 
   // Instant first-10-seconds live state: pre-select Young Professional,
   // run analysis, unlock all 6 step buttons, and render live preview chart in Step 1.

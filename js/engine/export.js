@@ -6,12 +6,19 @@
 
 /**
  * Escape a value for CSV output.
+ * Neutralizes CSV formula injection for string values by prefixing a single
+ * quote when the value leads with =, +, -, @, tab, or CR (after any leading
+ * spaces). JS numbers are real numeric amounts, not formulas, so they are
+ * never prefixed.
  * @param {*} value
  * @returns {string}
  */
 export function csvEscape(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  let str = String(value);
+  if (typeof value === 'string' && (/^[ \t\r\n]*[=+\-@]/.test(str) || /^[\t\r]/.test(str))) {
+    str = "'" + str;
+  }
   if (str.includes(',') || str.includes('"') || str.includes('\n')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
