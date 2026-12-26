@@ -12,6 +12,10 @@ https://aariv.xyz/cashlens/
 
 https://github.com/draarivpatel-ui/cashlens
 
+## Demo Video
+
+https://youtu.be/titYI2LvFxw
+
 ## Features
 
 ### 1. Transaction and Recurring-Charge Anomaly Detector
@@ -129,7 +133,7 @@ Then open http://localhost:8080 in your browser.
 npm test
 ```
 
-Result: 396 tests across 62 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
+Result: 428 tests across 68 suites, all passing. Tests cover CSV parsing, preset determinism, recurring-charge detection, price-hike detection, duplicate-charge detection, fee-leak detection, cash-flow forecasting, emergency runway, snowball vs avalanche payoff math, inflation-adjusted compound growth, seeded quantile bands, goal feasibility, and export formats.
 
 ## Checks
 

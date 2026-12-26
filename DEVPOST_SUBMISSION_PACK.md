@@ -18,6 +18,10 @@ https://aariv.xyz/cashlens/
 
 https://github.com/draarivpatel-ui/cashlens
 
+## Demo Video URL
+
+https://youtu.be/titYI2LvFxw
+
 ## Short Description (280 characters)
 
 CashLens finds hidden subscription creep, forecasts your 12-month cash flow, compares debt payoff strategies, and simulates compound savings goals. Fully offline, zero backend, zero data collection. Your finances never leave your browser.
@@ -53,13 +57,13 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 - Hand-built interactive SVG charts (cash-flow bars, category donut, compound fan chart).
 - Light and dark theme with responsive layout at 390px and 1280px.
 - Service worker enables full offline functionality after first visit.
-- 396 unit tests across 62 suites, all passing.
+- 428 unit tests across 68 suites, all passing.
 - Automated check script validates syntax, zero external URLs, and required files.
 
 ### Verification
 
-- Test count: 396 tests, 62 suites, 396 passed, 0 failed.
-- Check count: 35 checks passed, 0 errors, 0 warnings.
+- Test count: 428 tests, 68 suites, 428 passed, 0 failed.
+- Check count: 37 checks passed, 0 errors, 0 warnings.
 - All JavaScript files pass syntax validation.
 - Zero external runtime URLs confirmed by automated scan.
 - 0-byte .nojekyll file present for GitHub Pages compatibility.
