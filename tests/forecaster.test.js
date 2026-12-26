@@ -491,3 +491,150 @@ describe('Avalanche vs Snowball: meaningful savings (audit fix)', () => {
       `Savings should be meaningful, got $${comparison.interestSavedWithAvalanche}`);
   });
 });
+
+// ---------- Regression tests for Tough Judge P0/P1 fixes ----------
+
+describe('Debt payoff amortization: spillover, unused min-payment, negative amortization', () => {
+  test('excess extra spills across multiple debts in the same month', () => {
+    // Debt A ($40, 0%, min $20) + Debt B ($100, 0%, min $20) + Debt C ($500, 0%, min $20)
+    // Extra $200 => Month 1 total budget = $260:
+    // Minimums pay $20 each -> remaining: A=$20, B=$80, C=$480.
+    // Extra $200 spills: $20 finishes A, $80 finishes B, $100 goes to C -> C=$380!
+    const debts = [
+      { name: 'Debt A', balance: 40, apr: 0, minPayment: 20 },
+      { name: 'Debt B', balance: 100, apr: 0, minPayment: 20 },
+      { name: 'Debt C', balance: 500, apr: 0, minPayment: 20 }
+    ];
+    const result = calculateSnowball(debts, 200);
+    assert.equal(result.paidOff, true);
+    assert.equal(result.unpayable, false);
+    assert.equal(result.schedule[0].debts[0].balance, 0);
+    assert.equal(result.schedule[0].debts[1].balance, 0);
+    assert.equal(result.schedule[0].debts[2].balance, 380);
+    assert.equal(result.schedule[0].totalRemaining, 380);
+    assert.equal(result.totalPaid, 640);
+  });
+
+  test('unused minimum payment rolls into extraRemaining in the same month', () => {
+    // Debt A ($40, 0%, min $100), Debt B ($500, 0%, min $50), extra $100
+    // Month 1 budget = $100 + $50 + $100 = $250.
+    // Debt A only needs $40 -> $60 unused min rolls into extraRemaining ($160) -> Debt B gets $50 + $160 = $210 -> B=$290!
+    const debts = [
+      { name: 'Small', balance: 40, apr: 0, minPayment: 100 },
+      { name: 'Large', balance: 500, apr: 0, minPayment: 50 }
+    ];
+    const result = calculateSnowball(debts, 100);
+    assert.equal(result.paidOff, true);
+    assert.equal(result.schedule[0].debts[0].balance, 0);
+    assert.equal(result.schedule[0].debts[1].balance, 290);
+    assert.equal(result.monthsToPayoff, 3);
+    assert.equal(result.totalPaid, 540);
+  });
+
+  test('detects negative amortization and reports actual cash paid (not $8.11B)', () => {
+    // $10,000 at 24% APR accrues $200/mo interest, but payment is only $50/mo
+    const debts = [
+      { name: 'Runaway Card', balance: 10000, apr: 24, minPayment: 50 }
+    ];
+    const result = calculateAvalanche(debts, 0);
+    assert.equal(result.paidOff, false);
+    assert.equal(result.unpayable, true);
+    assert.equal(result.monthsToPayoff, null);
+    assert.equal(result.payoffDate, 'Unpayable');
+    assert.ok(result.totalPaid < 1000, `totalPaid should reflect actual cash paid, got ${result.totalPaid}`);
+
+    const cmp = comparePayoffStrategies(debts, 0);
+    assert.equal(cmp.comparison.unpayable, true);
+  });
+
+  test('clamps negative inputs >= 0 and uses deterministic tie-breakers', () => {
+    const clamped = calculateSnowball([
+      { name: 'Valid', balance: 1000, apr: 10, minPayment: 100 },
+      { name: 'Negative Clamped', balance: -500, apr: -5, minPayment: -20 }
+    ], -100);
+    assert.equal(clamped.paidOff, true);
+    assert.equal(clamped.totalPrincipal, 1000);
+
+    // Snowball tie-breaker on equal balance prefers higher APR first
+    const sbTie = calculateSnowball([
+      { name: 'Tie Low APR', balance: 1000, apr: 10, minPayment: 50 },
+      { name: 'Tie High APR', balance: 1000, apr: 20, minPayment: 50 }
+    ], 150);
+    assert.equal(sbTie.paidOff, true);
+    assert.equal(sbTie.debtPayoffOrder[0].name, 'Tie High APR');
+
+    // Avalanche tie-breaker on equal APR prefers smaller balance first
+    const avTie = calculateAvalanche([
+      { name: 'Tie Large Bal', balance: 2000, apr: 18, minPayment: 60 },
+      { name: 'Tie Small Bal', balance: 1000, apr: 18, minPayment: 60 }
+    ], 150);
+    assert.equal(avTie.paidOff, true);
+    assert.equal(avTie.debtPayoffOrder[0].name, 'Tie Small Bal');
+  });
+
+  test('handles empty debts array cleanly', () => {
+    const cmp = comparePayoffStrategies([], 200);
+    assert.equal(cmp.snowball.paidOff, true);
+    assert.equal(cmp.snowball.unpayable, false);
+    assert.equal(cmp.snowball.monthsToPayoff, 0);
+    assert.equal(cmp.snowball.totalPaid, 0);
+    assert.equal(cmp.comparison.unpayable, false);
+  });
+
+  test('formatMonthYear returns Unpayable for null', () => {
+    assert.equal(formatMonthYear(null), 'Unpayable');
+  });
+});
+
+describe('Deterministic cash-flow forecast anchor, trough label, and runway', () => {
+  test('anchors forecast to the month AFTER the latest transaction', () => {
+    const txns = [
+      txn('2025-01-10', 'Income', 3000),
+      txn('2025-06-25', 'Expense', -1500)
+    ];
+    const forecast = forecastCashFlow(txns, { startingBalance: 2000 });
+    assert.equal(forecast.projections[0].month, '2025-07');
+    assert.equal(forecast.projections[11].month, '2026-06');
+  });
+
+  test('falls back to 2025-07 when transactions are empty and no startDate given', () => {
+    const forecast = forecastCashFlow([], {
+      startingBalance: 1000,
+      monthlyIncomeOverride: 2000,
+      monthlyExpenseOverride: 1500
+    });
+    assert.equal(forecast.projections[0].month, '2025-07');
+  });
+
+  test('respects explicit options.startDate anchor', () => {
+    const forecast = forecastCashFlow([], {
+      startingBalance: 1000,
+      monthlyIncomeOverride: 2000,
+      monthlyExpenseOverride: 1500,
+      startDate: '2026-03'
+    });
+    assert.equal(forecast.projections[0].month, '2026-03');
+    assert.equal(forecast.projections[11].month, '2027-02');
+  });
+
+  test('labels trough as Starting Balance when balance increases every projected month', () => {
+    const txns = [
+      txn('2025-06-01', 'Inc', 3000),
+      txn('2025-06-15', 'Exp', -1000)
+    ];
+    const forecast = forecastCashFlow(txns, { startingBalance: 500 });
+    assert.equal(forecast.minBalance, 500);
+    assert.equal(forecast.minBalanceMonthName, 'Starting Balance');
+  });
+
+  test('reports emergency runway to 1 decimal and clamps >= 0', () => {
+    const txns = [
+      txn('2025-06-01', 'Inc', 2000),
+      txn('2025-06-15', 'Exp', -1200)
+    ];
+    const f1 = forecastCashFlow(txns, { startingBalance: 2000 });
+    assert.equal(f1.emergencyRunwayMonths, 1.7); // 2000 / 1200 = 1.666... -> 1.7
+    const f2 = forecastCashFlow(txns, { startingBalance: -500 });
+    assert.equal(f2.emergencyRunwayMonths, 0);
+  });
+});

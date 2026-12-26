@@ -49,8 +49,44 @@ export function getCategoryColor(category) {
  * @returns {string}
  */
 function fmt(n) {
-  if (n >= 10000) return `$${(n / 1000).toFixed(1)}k`;
-  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+  return `${sign}$${abs.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+function createTooltip(container) {
+  const tip = document.createElement('div');
+  tip.className = 'chart-tooltip';
+  container.appendChild(tip);
+  return tip;
+}
+
+function showTooltip(tip, container, event, title, rows) {
+  tip.textContent = '';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'chart-tooltip-title';
+  titleEl.textContent = title;
+  tip.appendChild(titleEl);
+  for (const row of rows) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'chart-tooltip-row';
+    rowEl.textContent = row;
+    tip.appendChild(rowEl);
+  }
+  tip.classList.add('visible');
+  const rect = container.getBoundingClientRect();
+  const x = event.clientX - rect.left + container.scrollLeft;
+  const y = event.clientY - rect.top + container.scrollTop;
+  const tipW = tip.offsetWidth || 150;
+  const left = Math.max(8, Math.min(x + 12, container.scrollWidth - tipW - 8));
+  const top = Math.max(8, y - tip.offsetHeight - 12);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideTooltip(tip) {
+  tip.classList.remove('visible');
 }
 
 /**
@@ -70,6 +106,8 @@ export function renderCategoryChart(container, breakdown, options = {}) {
 
   container.innerHTML = '';
   if (!breakdown || breakdown.length === 0) return;
+
+  const tooltip = createTooltip(container);
 
   const top = breakdown.slice(0, 10); // Top 10 categories
   const height = top.length * (barHeight + gap) + 16;
@@ -118,10 +156,15 @@ export function renderCategoryChart(container, breakdown, options = {}) {
       width: Math.max(barW, 2),
       height: barHeight,
       fill: color,
-      rx: 6
+      rx: 6,
+      style: 'cursor: pointer;'
     });
-    bar.appendChild(svgEl('title', {})).textContent =
-      `${item.category}: $${item.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} (${item.percentage}%)`;
+    const amtText = `$${item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    bar.appendChild(svgEl('title', {})).textContent = `${item.category}: ${amtText} (${item.percentage}%)`;
+    bar.addEventListener('mousemove', (e) => {
+      showTooltip(tooltip, container, e, item.category, [`Amount: ${amtText}`, `Share: ${item.percentage}%`]);
+    });
+    bar.addEventListener('mouseleave', () => hideTooltip(tooltip));
     svg.appendChild(bar);
 
     // Value label
@@ -168,6 +211,8 @@ export function renderCategoryDonut(container, breakdown, options = {}) {
   container.innerHTML = '';
   if (!breakdown || breakdown.length === 0) return;
 
+  const tooltip = createTooltip(container);
+
   const top = breakdown.slice(0, 8);
   const otherAmount = breakdown.slice(8).reduce((sum, c) => sum + c.amount, 0);
   const items = otherAmount > 0
@@ -184,7 +229,8 @@ export function renderCategoryDonut(container, breakdown, options = {}) {
     width: size,
     height: size,
     role: 'img',
-    'aria-label': 'Spending category donut chart'
+    'aria-label': 'Spending category donut chart',
+    style: 'display: block; margin: 0 auto;'
   });
 
   let offset = 0;
@@ -192,6 +238,7 @@ export function renderCategoryDonut(container, breakdown, options = {}) {
     const fraction = item.amount / total;
     const dashLength = fraction * circumference;
     const color = getCategoryColor(item.category);
+    const amtText = `$${item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     const circle = svgEl('circle', {
       cx: center,
@@ -202,10 +249,14 @@ export function renderCategoryDonut(container, breakdown, options = {}) {
       'stroke-width': strokeWidth,
       'stroke-dasharray': `${dashLength} ${circumference - dashLength}`,
       'stroke-dashoffset': -offset,
-      transform: `rotate(-90 ${center} ${center})`
+      transform: `rotate(-90 ${center} ${center})`,
+      style: 'cursor: pointer;'
     });
-    circle.appendChild(svgEl('title', {})).textContent =
-      `${item.category}: $${item.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} (${item.percentage}%)`;
+    circle.appendChild(svgEl('title', {})).textContent = `${item.category}: ${amtText} (${item.percentage}%)`;
+    circle.addEventListener('mousemove', (e) => {
+      showTooltip(tooltip, container, e, item.category, [`Amount: ${amtText}`, `Share: ${item.percentage}%`]);
+    });
+    circle.addEventListener('mouseleave', () => hideTooltip(tooltip));
     svg.appendChild(circle);
 
     offset += dashLength;
@@ -237,13 +288,17 @@ export function renderCategoryDonut(container, breakdown, options = {}) {
 
   container.appendChild(svg);
 
-  // Legend
+  // Legend (safe DOM construction to escape dynamic category names)
   const legend = document.createElement('div');
   legend.className = 'chart-legend';
   for (const item of items) {
     const div = document.createElement('div');
     div.className = 'legend-item';
-    div.innerHTML = `<span class="legend-swatch" style="background:${getCategoryColor(item.category)}"></span>${item.category} (${item.percentage}%)`;
+    const swatch = document.createElement('span');
+    swatch.className = 'legend-swatch';
+    swatch.style.background = getCategoryColor(item.category);
+    div.appendChild(swatch);
+    div.appendChild(document.createTextNode(`${item.category} (${item.percentage}%)`));
     legend.appendChild(div);
   }
   container.appendChild(legend);

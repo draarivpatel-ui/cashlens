@@ -468,3 +468,94 @@ describe('calculateGoalFeasibility', () => {
     assert.ok(typeof result.finalReal === 'number');
   });
 });
+
+// ---------- Regression tests for Tough Judge P0/P1 fixes ----------
+
+describe('Log-normal GBM, real contributions, 0% rate guard, and years = 0 safety', () => {
+  test('log-normal GBM keeps balance strictly positive even at extreme volatility', () => {
+    const result = generateQuantileBands({
+      principal: 10000,
+      monthlyContribution: 0,
+      expectedAnnualReturn: 7,
+      volatility: 80,
+      years: 5,
+      inflationRate: 2.5,
+      seed: 12345,
+      simulations: 300
+    });
+    assert.ok(result.finalP10 > 0, `Expected strictly positive P10 under log-normal GBM, got ${result.finalP10}`);
+    assert.ok(result.finalP10 <= result.finalP50 && result.finalP50 <= result.finalP90);
+
+    // Even at 200% volatility, log-normal GBM never goes negative
+    const extreme = generateQuantileBands({
+      principal: 10000,
+      monthlyContribution: 0,
+      expectedAnnualReturn: 7,
+      volatility: 200,
+      years: 5,
+      inflationRate: 2.5,
+      seed: 12345,
+      simulations: 300
+    });
+    assert.ok(extreme.finalP10 >= 0, `Log-normal GBM must never go negative, got ${extreme.finalP10}`);
+  });
+
+  test('compareSavingsVehicles returns null (not Infinity) for 0% rate yearsToDouble', () => {
+    const result = compareSavingsVehicles({
+      principal: 5000,
+      monthlyContribution: 100,
+      years: 5,
+      inflationRate: 2,
+      hysaRate: 0,
+      indexReturn: 0,
+      indexVolatility: 10,
+      seed: 12345
+    });
+    assert.equal(result.comparison.yearsToDouble.hysa, null);
+    assert.equal(result.comparison.yearsToDouble.index, null);
+  });
+
+  test('realGrowth is near $0 when annualRate equals inflationRate with monthly contributions', () => {
+    const result = calculateCompoundGrowth({
+      principal: 5000,
+      monthlyContribution: 200,
+      annualRate: 3,
+      years: 10,
+      inflationRate: 3
+    });
+    // With nominal contributions this used to be deeply negative (-$3,000+);
+    // with properly deflated realContributions it is close to $0 (small monthly vs annual compounding delta).
+    assert.ok(Math.abs(result.realGrowth) < 150, `Expected realGrowth near $0, got ${result.realGrowth}`);
+  });
+
+  test('calculateLeakRedirectImpact includes baseMonthlyContribution and real breakdown', () => {
+    const result = calculateLeakRedirectImpact({
+      monthlyLeakAmount: 50,
+      baseMonthlyContribution: 200,
+      years: 10,
+      annualRate: 7,
+      inflationRate: 2.5,
+      currentSavings: 5000
+    });
+    const baseOnly = calculateCompoundGrowth({
+      principal: 5000,
+      monthlyContribution: 200,
+      annualRate: 7,
+      years: 10,
+      inflationRate: 2.5
+    });
+    assert.equal(result.withoutRedirect.finalNominal, baseOnly.finalNominal);
+    assert.ok(result.yearlyBreakdown[0].withRedirectReal > 0);
+    assert.ok(result.yearlyBreakdown[0].withoutRedirectReal > 0);
+  });
+
+  test('years = 0 does not loop infinitely and returns clean zero-horizon output', () => {
+    const g = calculateCompoundGrowth({ principal: 5000, monthlyContribution: 200, annualRate: 7, years: 0, inflationRate: 2.5 });
+    assert.equal(g.finalNominal, 5000);
+    assert.equal(g.yearlySnapshots.length, 0);
+
+    const b = generateQuantileBands({ principal: 5000, monthlyContribution: 200, expectedAnnualReturn: 7, volatility: 15, years: 0, seed: 12345, simulations: 20 });
+    assert.equal(b.yearlyBands.length, 0);
+    assert.equal(b.finalP50, 5000);
+  });
+});

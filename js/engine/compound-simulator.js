@@ -55,18 +55,22 @@ export function calculateCompoundGrowth(params) {
   } = params;
 
   const monthlyRate = annualRate / 100 / 12;
-  const months = years * 12;
+  const safeYears = Math.max(0, Math.floor(years));
+  const months = safeYears * 12;
+  const inflationFactor = 1 + inflationRate / 100;
 
   let balance = principal;
+  let realContributions = principal;
   const yearlySnapshots = [];
 
   for (let m = 1; m <= months; m++) {
     balance = balance * (1 + monthlyRate) + monthlyContribution;
+    realContributions += monthlyContribution / Math.pow(inflationFactor, m / 12);
 
     if (m % 12 === 0) {
       const year = m / 12;
       const nominalBalance = balance;
-      const realBalance = balance / Math.pow(1 + inflationRate / 100, year);
+      const realBalance = balance / Math.pow(inflationFactor, year);
       const totalContributions = principal + monthlyContribution * m;
       const growth = nominalBalance - totalContributions;
 
@@ -75,22 +79,24 @@ export function calculateCompoundGrowth(params) {
         nominalBalance: Math.round(nominalBalance * 100) / 100,
         realBalance: Math.round(realBalance * 100) / 100,
         totalContributions: Math.round(totalContributions * 100) / 100,
+        realContributions: Math.round(realContributions * 100) / 100,
         growth: Math.round(growth * 100) / 100,
-        realGrowth: Math.round((realBalance - totalContributions) * 100) / 100
+        realGrowth: Math.round((realBalance - realContributions) * 100) / 100
       });
     }
   }
 
   const finalNominal = balance;
-  const finalReal = balance / Math.pow(1 + inflationRate / 100, years);
+  const finalReal = balance / Math.pow(inflationFactor, safeYears);
   const totalContributions = principal + monthlyContribution * months;
 
   return {
     finalNominal: Math.round(finalNominal * 100) / 100,
     finalReal: Math.round(finalReal * 100) / 100,
     totalContributions: Math.round(totalContributions * 100) / 100,
+    realContributions: Math.round(realContributions * 100) / 100,
     nominalGrowth: Math.round((finalNominal - totalContributions) * 100) / 100,
-    realGrowth: Math.round((finalReal - totalContributions) * 100) / 100,
+    realGrowth: Math.round((finalReal - realContributions) * 100) / 100,
     inflationImpact: Math.round((finalNominal - finalReal) * 100) / 100,
     yearlySnapshots,
     effectiveAnnualRate: annualRate,
@@ -125,9 +131,12 @@ export function generateQuantileBands(params) {
     simulations = 500
   } = params;
 
-  const months = years * 12;
-  const monthlyReturn = expectedAnnualReturn / 100 / 12;
-  const monthlyVol = volatility / 100 / Math.sqrt(12);
+  const safeYears = Math.max(0, Math.floor(years));
+  const months = safeYears * 12;
+  const mu = expectedAnnualReturn / 100;
+  const sigma = Math.max(0, volatility / 100);
+  const drift = (mu - 0.5 * sigma * sigma) / 12;
+  const volStep = sigma / Math.sqrt(12);
 
   const rng = seededRandom(seed);
   const results = [];
@@ -137,10 +146,9 @@ export function generateQuantileBands(params) {
     const snapshot = [];
 
     for (let m = 1; m <= months; m++) {
-      // Monthly return sampled from normal distribution
-      const shock = normalSample(rng) * monthlyVol;
-      const monthReturn = monthlyReturn + shock;
-      balance = balance * (1 + monthReturn) + monthlyContribution;
+      // Exact log-normal geometric Brownian motion step
+      const z = normalSample(rng);
+      balance = balance * Math.exp(drift + volStep * z) + monthlyContribution;
 
       if (m % 12 === 0) {
         snapshot.push(balance);
@@ -158,7 +166,7 @@ export function generateQuantileBands(params) {
 
   // Calculate percentiles at each year
   const yearlyBands = [];
-  for (let y = 0; y < years; y++) {
+  for (let y = 0; y < safeYears; y++) {
     const values = results.map(r => r.yearlyBalances[y]).sort((a, b) => a - b);
     const p10 = percentile(values, 10);
     const p50 = percentile(values, 50);
@@ -179,7 +187,7 @@ export function generateQuantileBands(params) {
   }
 
   const finalValues = results.map(r => r.finalBalance).sort((a, b) => a - b);
-  const finalDeflator = Math.pow(1 + inflationRate / 100, years);
+  const finalDeflator = Math.pow(1 + inflationRate / 100, safeYears);
 
   return {
     yearlyBands,
@@ -194,7 +202,7 @@ export function generateQuantileBands(params) {
     expectedAnnualReturn,
     volatility,
     inflationRate,
-    years
+    years: safeYears
   };
 }
 
@@ -292,8 +300,8 @@ export function compareSavingsVehicles(params) {
       realDifference: Math.round((indexDeterministic.finalReal - hysa.finalReal) * 100) / 100,
       indexP10vsHysaP50: Math.round((indexBands.finalP10 - hysa.finalNominal) * 100) / 100,
       yearsToDouble: {
-        hysa: Math.round((Math.log(2) / Math.log(1 + hysaRate / 100)) * 10) / 10,
-        index: Math.round((Math.log(2) / Math.log(1 + indexReturn / 100)) * 10) / 10
+        hysa: hysaRate > 0 ? Math.round((Math.log(2) / Math.log(1 + hysaRate / 100)) * 10) / 10 : null,
+        index: indexReturn > 0 ? Math.round((Math.log(2) / Math.log(1 + indexReturn / 100)) * 10) / 10 : null
       }
     }
   };
@@ -312,6 +320,7 @@ export function compareSavingsVehicles(params) {
 export function calculateLeakRedirectImpact(params) {
   const {
     monthlyLeakAmount = 0,
+    baseMonthlyContribution = 0,
     years = 10,
     annualRate = 7,
     inflationRate = 2.5,
@@ -320,7 +329,7 @@ export function calculateLeakRedirectImpact(params) {
 
   const withoutRedirect = calculateCompoundGrowth({
     principal: currentSavings,
-    monthlyContribution: 0,
+    monthlyContribution: baseMonthlyContribution,
     annualRate,
     years,
     inflationRate
@@ -328,7 +337,7 @@ export function calculateLeakRedirectImpact(params) {
 
   const withRedirect = calculateCompoundGrowth({
     principal: currentSavings,
-    monthlyContribution: monthlyLeakAmount,
+    monthlyContribution: baseMonthlyContribution + monthlyLeakAmount,
     annualRate,
     years,
     inflationRate
@@ -340,6 +349,7 @@ export function calculateLeakRedirectImpact(params) {
 
   return {
     monthlyLeakAmount,
+    baseMonthlyContribution,
     totalLeakRedirected: Math.round(totalLeakRedirected * 100) / 100,
     withoutRedirect: {
       finalNominal: withoutRedirect.finalNominal,
@@ -354,12 +364,18 @@ export function calculateLeakRedirectImpact(params) {
     growthMultiple: totalLeakRedirected > 0
       ? Math.round((additionalGrowth / totalLeakRedirected) * 100) / 100
       : 0,
-    yearlyBreakdown: withRedirect.yearlySnapshots.map((snap, i) => ({
-      year: snap.year,
-      withRedirect: snap.nominalBalance,
-      withoutRedirect: withoutRedirect.yearlySnapshots[i]?.nominalBalance || 0,
-      difference: Math.round((snap.nominalBalance - (withoutRedirect.yearlySnapshots[i]?.nominalBalance || 0)) * 100) / 100
-    }))
+    yearlyBreakdown: withRedirect.yearlySnapshots.map((snap, i) => {
+      const withoutSnap = withoutRedirect.yearlySnapshots[i];
+      return {
+        year: snap.year,
+        withRedirect: snap.nominalBalance,
+        withoutRedirect: withoutSnap?.nominalBalance || 0,
+        withRedirectReal: snap.realBalance,
+        withoutRedirectReal: withoutSnap?.realBalance || 0,
+        difference: Math.round((snap.nominalBalance - (withoutSnap?.nominalBalance || 0)) * 100) / 100,
+        differenceReal: Math.round((snap.realBalance - (withoutSnap?.realBalance || 0)) * 100) / 100
+      };
+    })
   };
 }
 

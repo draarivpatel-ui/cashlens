@@ -4,7 +4,7 @@
  * Zero external URLs cached. Everything is same-origin.
  */
 
-const CACHE_NAME = 'cashlens-v2';
+const CACHE_NAME = 'cashlens-v3';
 
 const ASSETS = [
   './',
@@ -52,8 +52,8 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
-        // Cache same-origin GET responses
-        if (event.request.method === 'GET' && event.request.url.startsWith(self.location.origin)) {
+        // Cache successful same-origin GET responses only
+        if (response && response.ok && event.request.method === 'GET' && event.request.url.startsWith(self.location.origin)) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }

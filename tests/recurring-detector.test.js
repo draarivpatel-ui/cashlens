@@ -484,12 +484,20 @@ describe('Fee detection: word-boundary matching (audit fix)', () => {
 });
 
 describe('Fee annualization: annual fees count 1x not 12x (audit fix)', () => {
-  test('single annual fee counts once per year, not 12x', () => {
+  test('single annual fee counts once per year and is classified as annual', () => {
     const txns = [txn('2025-01-25', 'Credit Card Annual Fee', -95.00, 'Fees')];
     const fees = detectFeeLeaks(txns);
     assert.equal(fees.length, 1);
+    assert.equal(fees[0].frequency, 'annual');
+    assert.equal(fees[0].annualizedImpact, 95.00, 'Annual fee should count once, not 12x');
+  });
+
+  test('single non-annual fee is classified as one-time', () => {
+    const txns = [txn('2025-01-25', 'Overdraft Fee', -35.00, 'Fees')];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 1);
     assert.equal(fees[0].frequency, 'one-time');
-    assert.equal(fees[0].annualizedImpact, 95.00, 'One-time fee should count once, not 12x');
+    assert.equal(fees[0].annualizedImpact, 35.00);
   });
 
   test('annual fee occurring once per year counts 1x', () => {
@@ -822,4 +830,63 @@ describe('R2 Fix 2: price-hike deltas are not double-counted', () => {
       }
     });
   }
+});
+
+// ---------- Regression tests for Tough Judge P0/P1 fixes ----------
+
+describe('Irregular fees, annual fee classification, and recurring vs one-time split', () => {
+  test('irregular fees annualize via avgAmount * (365 / avgInterval) without 50% fencepost inflation', () => {
+    // 3 ATM fees spaced 60 days apart: Jan 1, Mar 2, May 1 -> avgInterval = 60 days
+    // Correct annualized: 3.50 * (365 / 60) = 21.29 (NOT 3.50 * (3/120)*365 = 31.94!)
+    const txns = [
+      txn('2025-01-01', 'Out-of-Network ATM Fee', -3.50, 'Fees'),
+      txn('2025-03-02', 'Out-of-Network ATM Fee', -3.50, 'Fees'),
+      txn('2025-05-01', 'Out-of-Network ATM Fee', -3.50, 'Fees')
+    ];
+    const fees = detectFeeLeaks(txns);
+    assert.equal(fees.length, 1);
+    assert.equal(fees[0].frequency, 'irregular');
+    const expected = Math.round(3.50 * (365 / 60) * 100) / 100;
+    assert.equal(fees[0].annualizedImpact, expected);
+  });
+
+  test('irregular fees are included in annualRecurringSavings and totalAnnualizedSavings', () => {
+    const txns = [
+      txn('2025-01-01', 'Out-of-Network ATM Fee', -3.50, 'Fees'),
+      txn('2025-03-02', 'Out-of-Network ATM Fee', -3.50, 'Fees'),
+      txn('2025-05-01', 'Out-of-Network ATM Fee', -3.50, 'Fees')
+    ];
+    const { feeLeaks, summary } = runFullDetection(txns);
+    const feeTotal = feeLeaks.reduce((s, f) => s + f.annualizedImpact, 0);
+    assert.equal(summary.annualRecurringSavings, feeTotal);
+    assert.equal(summary.totalAnnualizedSavings, feeTotal);
+  });
+
+  test('potentialMonthlySavings excludes one-time recoverable refunds', () => {
+    const txns = [
+      txn('2025-01-15', 'DesignPro Suite', -20.00, 'Subscription'),
+      txn('2025-01-15', 'DesignPro Suite', -20.00, 'Subscription'), // $20 one-time duplicate
+      txn('2025-02-15', 'DesignPro Suite', -20.00, 'Subscription'),
+      txn('2025-03-15', 'DesignPro Suite', -20.00, 'Subscription')
+    ];
+    const { summary } = runFullDetection(txns);
+    assert.equal(summary.oneTimeRecoverableSavings, 20);
+    assert.equal(summary.annualRecurringSavings, 240);
+    assert.equal(summary.totalAnnualizedSavings, 260);
+    // Monthly leak for compounding must be annualRecurringSavings / 12 = $20, NOT 260/12 = $21.67
+    assert.equal(summary.potentialMonthlySavings, 20);
+  });
+
+  test('post-hike subscription currentMonthlyCost uses latest charge, not diluted 3-month avg', () => {
+    const txns = [
+      txn('2025-01-05', 'StreamFlix', -10.00, 'Subscription'),
+      txn('2025-02-05', 'StreamFlix', -10.00, 'Subscription'),
+      txn('2025-03-05', 'StreamFlix', -10.00, 'Subscription'),
+      txn('2025-04-05', 'StreamFlix', -15.00, 'Subscription')
+    ];
+    const result = detectRecurringCharges(txns);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].currentMonthlyCost, 15.00);
+    assert.equal(result[0].annualizedCost, 180.00);
+  });
 });

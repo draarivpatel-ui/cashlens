@@ -41,6 +41,11 @@ const state = {
   presetId: null,
   presetName: 'Custom CSV',
   startingBalance: 3000,
+  monthlyExtra: 200,
+  forecastParams: {
+    incomeGrowthPct: 0,
+    expenseGrowthPct: 0
+  },
   detection: null,
   forecast: null,
   categoryBreakdown: null,
@@ -80,9 +85,15 @@ function fmt(n) {
 
 function fmtCompact(n) {
   const abs = Math.abs(n);
-  if (abs >= 1000000) return `$${(n / 1000000).toFixed(2)}M`;
-  if (abs >= 10000) return `$${(n / 1000).toFixed(1)}k`;
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(2)}M`;
+  if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
   return fmt(n);
+}
+
+function getMonthlyRecurringLeak() {
+  const annualRecurring = state.detection?.summary?.annualRecurringSavings || 0;
+  return Math.round((annualRecurring / 12) * 100) / 100;
 }
 
 // ---------- Theme ----------
@@ -121,18 +132,22 @@ function canNavigateToStep(step) {
   return false;
 }
 
+function updateStepButtons() {
+  $$('.step-btn').forEach(btn => {
+    const s = parseInt(btn.dataset.step, 10);
+    btn.classList.toggle('active', s === state.currentStep);
+    btn.classList.toggle('completed', s < state.currentStep && canNavigateToStep(s));
+    btn.disabled = !canNavigateToStep(s);
+  });
+}
+
 function goToStep(step) {
   state.currentStep = step;
 
   $$('.step-panel').forEach(p => p.classList.remove('active'));
   $(`#step${step}`).classList.add('active');
 
-  $$('.step-btn').forEach(btn => {
-    const s = parseInt(btn.dataset.step, 10);
-    btn.classList.toggle('active', s === step);
-    btn.classList.toggle('completed', s < step && canNavigateToStep(s));
-    btn.disabled = !canNavigateToStep(s);
-  });
+  updateStepButtons();
 
   // Render step content on demand
   if (step === 2) renderStep2();
@@ -218,6 +233,20 @@ function renderPresetCards() {
   }
 }
 
+function showUploadMessage(message, type = 'danger') {
+  const box = $('#uploadError');
+  if (!box) return;
+  box.className = `callout callout-${type}`;
+  box.textContent = message;
+}
+
+function clearUploadMessage() {
+  const box = $('#uploadError');
+  if (!box) return;
+  box.className = 'callout callout-danger hidden';
+  box.textContent = '';
+}
+
 function selectPreset(presetId) {
   $$('.preset-card').forEach(c => c.classList.remove('selected'));
   $(`.preset-card[data-preset-id="${presetId}"]`)?.classList.add('selected');
@@ -225,12 +254,17 @@ function selectPreset(presetId) {
   const preset = getPreset(presetId);
   if (!preset) return;
 
+  clearUploadMessage();
+
   state.transactions = preset.transactions;
   state.presetId = presetId;
   state.presetName = preset.info.name;
   state.startingBalance = preset.startingBalance;
   state.debts = preset.debts;
+  state.forecastParams = { incomeGrowthPct: 0, expenseGrowthPct: 0 };
 
+  runAnalysis();
+  updateStepButtons();
   showDataSummary();
 }
 
@@ -241,12 +275,12 @@ function handleFileUpload(file) {
     const { transactions, errors } = parseCSV(text);
 
     if (errors.length > 0 && transactions.length === 0) {
-      alert(`Could not parse CSV:\n${errors.slice(0, 5).join('\n')}`);
+      showUploadMessage(`Could not parse CSV: ${errors.slice(0, 3).join('; ')}`, 'danger');
       return;
     }
 
     if (transactions.length === 0) {
-      alert('No valid transactions found in CSV.');
+      showUploadMessage('No valid transactions found in CSV. Check that date and amount columns are present.', 'danger');
       return;
     }
 
@@ -254,6 +288,7 @@ function handleFileUpload(file) {
     state.presetId = null;
     state.presetName = file.name.replace(/\.csv$/i, '');
     state.startingBalance = 3000;
+    state.forecastParams = { incomeGrowthPct: 0, expenseGrowthPct: 0 };
     state.debts = [
       { name: 'Credit Card', balance: 2400, apr: 24.99, minPayment: 60 },
       { name: 'Car Loan', balance: 8500, apr: 6.5, minPayment: 180 },
@@ -263,9 +298,13 @@ function handleFileUpload(file) {
     $$('.preset-card').forEach(c => c.classList.remove('selected'));
 
     if (errors.length > 0) {
-      console.warn('CSV parse warnings:', errors);
+      showUploadMessage(`Loaded ${transactions.length} transactions (${errors.length} row${errors.length === 1 ? '' : 's'} skipped: ${errors.slice(0, 2).join('; ')}).`, 'warning');
+    } else {
+      clearUploadMessage();
     }
 
+    runAnalysis();
+    updateStepButtons();
     showDataSummary();
   };
   reader.readAsText(file);
@@ -287,10 +326,22 @@ function initUploadZone() {
     e.preventDefault();
     zone.classList.remove('dragover');
     const file = e.dataTransfer.files[0];
-    if (file && file.name.endsWith('.csv')) {
+    if (file && /\.csv$/i.test(file.name)) {
       handleFileUpload(file);
+    } else if (file) {
+      showUploadMessage('Please upload a .csv file.', 'danger');
     }
   });
+}
+
+function renderStep1Preview() {
+  const previewWrap = $('#step1Preview');
+  if (!previewWrap || !state.forecast) return;
+  previewWrap.innerHTML = `
+    <div class="step1-preview-title">Live 12-Month Cash-Flow Preview (${escapeHtml(state.presetName)})</div>
+    <div class="chart-container" id="step1PreviewChart"></div>
+  `;
+  renderCashFlowChart($('#step1PreviewChart'), state.forecast.projections, { width: 800, height: 280 });
 }
 
 function showDataSummary() {
@@ -344,15 +395,21 @@ function showDataSummary() {
     `;
     grid.parentNode.insertBefore(balanceDiv, grid.nextSibling);
     balanceInput = $('#startingBalanceInput');
-    balanceInput.addEventListener('change', (e) => {
+    const onBalanceUpdate = (e) => {
       const val = parseFloat(e.target.value);
-      state.startingBalance = Number.isFinite(val) ? val : 0;
-    });
+      state.startingBalance = Number.isFinite(val) ? Math.max(0, val) : 0;
+      runAnalysis();
+      renderStep1Preview();
+    };
+    balanceInput.addEventListener('change', onBalanceUpdate);
+    balanceInput.addEventListener('input', onBalanceUpdate);
   } else {
     balanceInput.value = state.startingBalance;
   }
 
-  $('#analyzeBtn').textContent = `Analyze ${state.presetName}`;
+  renderStep1Preview();
+
+  $('#analyzeBtn').textContent = `Explore ${state.presetName} Report`;
 }
 
 // ---------- Analysis Engine ----------
@@ -360,12 +417,16 @@ function runAnalysis() {
   const txns = state.transactions;
 
   state.detection = runFullDetection(txns);
-  state.forecast = forecastCashFlow(txns, { startingBalance: state.startingBalance });
+  state.forecast = forecastCashFlow(txns, {
+    startingBalance: state.startingBalance,
+    incomeGrowthRate: state.forecastParams.incomeGrowthPct / 100,
+    expenseGrowthRate: state.forecastParams.expenseGrowthPct / 100
+  });
   state.categoryBreakdown = calculateCategoryBreakdown(txns);
-  state.debtComparison = comparePayoffStrategies(state.debts, 200);
+  state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
 
-  // Compound data
-  const monthlyLeak = state.detection.summary.potentialMonthlySavings;
+  // Compound data: feed ONLY recurring monthly leak (annualRecurringSavings / 12)
+  const monthlyLeak = getMonthlyRecurringLeak();
   state.compoundData = {
     vehicles: compareSavingsVehicles({
       principal: state.goalParams.principal,
@@ -379,6 +440,7 @@ function runAnalysis() {
     }),
     leakImpact: calculateLeakRedirectImpact({
       monthlyLeakAmount: monthlyLeak,
+      baseMonthlyContribution: state.goalParams.monthlyContribution,
       years: state.goalParams.years,
       annualRate: state.goalParams.indexReturn,
       inflationRate: state.goalParams.inflationRate,
@@ -422,7 +484,7 @@ function renderStep2() {
       <div class="stat-card">
         <div class="stat-card-label">Annual Savings Potential</div>
         <div class="stat-card-value positive">${fmt(s.totalAnnualizedSavings)}</div>
-        <div class="stat-card-sub">${fmt(s.potentialMonthlySavings)}/month</div>
+        <div class="stat-card-sub">Recurring: ${fmt(s.annualRecurringSavings)}/yr + One-time recoverable: ${fmt(s.oneTimeRecoverableSavings)}</div>
       </div>
     </div>
   `;
@@ -432,7 +494,7 @@ function renderStep2() {
   if (hikesFound.length > 0) {
     html += `<div class="callout callout-warning">
       <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      <div><strong>Subscription Creep Alert:</strong> ${hikesFound.length} service${hikesFound.length === 1 ? '' : 's'} raised prices during this period. ${hikesFound.map(r => `${r.displayName} (+${fmt(r.totalPriceIncrease)}/mo)`).join(', ')}.</div>
+      <div><strong>Subscription Creep Alert:</strong> ${hikesFound.length} service${hikesFound.length === 1 ? '' : 's'} raised prices during this period. ${hikesFound.map(r => `${escapeHtml(r.displayName)} (+${fmt(r.totalPriceIncrease)}/mo)`).join(', ')}.</div>
     </div>`;
   }
 
@@ -440,7 +502,7 @@ function renderStep2() {
   if (d.duplicates.length > 0) {
     html += `<div class="callout callout-danger">
       <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-      <div><strong>Duplicate Charges Detected:</strong> ${d.duplicates.length} potential double-billing${d.duplicates.length === 1 ? '' : 's'} found. ${d.duplicates.map(dup => `${dup.displayName} (${fmt(dup.amount)})`).join(', ')}. Contact merchants for refunds.</div>
+      <div><strong>Duplicate Charges Detected:</strong> ${d.duplicates.length} potential double-billing${d.duplicates.length === 1 ? '' : 's'} found. ${d.duplicates.map(dup => `${escapeHtml(dup.displayName)} (${fmt(dup.amount)})`).join(', ')}. Contact merchants for refunds.</div>
     </div>`;
   }
 
@@ -491,7 +553,7 @@ function renderStep2() {
           <div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary)">
             ${r.priceHikes.map(h => `
               <span class="badge badge-warning" style="margin-right:8px">
-                ${h.date}: ${fmt(h.fromAmount)} &rarr; ${fmt(h.toAmount)} (+${h.percentIncrease}%)
+                ${escapeHtml(h.date)}: ${fmt(h.fromAmount)} &rarr; ${fmt(h.toAmount)} (+${h.percentIncrease}%)
               </span>
             `).join('')}
           </div>
@@ -523,7 +585,31 @@ function renderStep3() {
   const f = state.forecast;
   if (!f) { container.innerHTML = '<p>No data analyzed yet.</p>'; return; }
 
+  const runwayDisplay = f.emergencyRunwayMonths.toFixed(1);
+  const troughPrep = f.minBalanceMonthName === 'Starting Balance' ? 'at' : 'in';
+
   let html = `
+    <div class="card">
+      <div class="card-header"><span class="card-title">Forecast Assumptions</span></div>
+      <div class="form-grid" style="margin-bottom:0">
+        <div class="form-group">
+          <label for="step3StartingBalance">Starting Balance ($)</label>
+          <input type="number" id="step3StartingBalance" value="${state.startingBalance}" min="0" step="100">
+        </div>
+        <div class="form-group">
+          <label for="step3IncomeGrowth">Monthly Income Growth (%)</label>
+          <input type="number" id="step3IncomeGrowth" value="${state.forecastParams.incomeGrowthPct}" min="-20" max="50" step="0.1">
+        </div>
+        <div class="form-group">
+          <label for="step3ExpenseGrowth">Monthly Expense Growth (%)</label>
+          <input type="number" id="step3ExpenseGrowth" value="${state.forecastParams.expenseGrowthPct}" min="-20" max="50" step="0.1">
+        </div>
+        <div class="form-group" style="justify-content:flex-end">
+          <button class="btn btn-primary" id="updateForecastBtn">Update Forecast</button>
+        </div>
+      </div>
+    </div>
+
     <div class="stat-row">
       <div class="stat-card">
         <div class="stat-card-label">Avg Monthly Income</div>
@@ -539,14 +625,14 @@ function renderStep3() {
       </div>
       <div class="stat-card">
         <div class="stat-card-label">Emergency Runway</div>
-        <div class="stat-card-value accent">${f.emergencyRunwayMonths} month${f.emergencyRunwayMonths === 1 ? '' : 's'}</div>
+        <div class="stat-card-value accent">${runwayDisplay} month${runwayDisplay === '1.0' ? '' : 's'}</div>
         <div class="stat-card-sub">At current balance of ${fmt(f.startingBalance)}</div>
       </div>
     </div>
 
     <div class="callout ${f.minBalance < 0 ? 'callout-danger' : f.minBalance < f.startingBalance * 0.5 ? 'callout-warning' : 'callout-success'}">
       <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
-      <div><strong>Minimum Balance Trough:</strong> Projected low of <strong>${fmt(f.minBalance)}</strong> in <strong>${f.minBalanceMonthName}</strong>.
+      <div><strong>Minimum Balance Trough:</strong> Projected low of <strong>${fmt(f.minBalance)}</strong> ${troughPrep} <strong>${escapeHtml(f.minBalanceMonthName)}</strong>.
       ${f.minBalance < 0 ? ' Your balance goes negative. Consider reducing expenses or building income.' : f.endingBalance > f.startingBalance ? ` You end the year at ${fmt(f.endingBalance)}, a gain of ${fmt(f.endingBalance - f.startingBalance)}.` : ''}</div>
     </div>
 
@@ -563,7 +649,7 @@ function renderStep3() {
           <tbody>
             ${f.projections.map(p => `
               <tr>
-                <td>${p.monthName}</td>
+                <td>${escapeHtml(p.monthName)}</td>
                 <td class="text-right text-positive">${fmt(p.income)}</td>
                 <td class="text-right text-negative">${fmt(p.expenses)}</td>
                 <td class="text-right ${p.net >= 0 ? 'text-positive' : 'text-negative'}">${fmt(p.net)}</td>
@@ -584,6 +670,25 @@ function renderStep3() {
   html += renderStepActions(3);
   container.innerHTML = html;
 
+  const applyForecastChanges = () => {
+    const sbVal = parseFloat($('#step3StartingBalance').value);
+    const incVal = parseFloat($('#step3IncomeGrowth').value);
+    const expVal = parseFloat($('#step3ExpenseGrowth').value);
+    state.startingBalance = Number.isFinite(sbVal) ? Math.max(0, sbVal) : 0;
+    state.forecastParams.incomeGrowthPct = Number.isFinite(incVal) ? Math.max(-20, Math.min(50, incVal)) : 0;
+    state.forecastParams.expenseGrowthPct = Number.isFinite(expVal) ? Math.max(-20, Math.min(50, expVal)) : 0;
+    const step1Bal = $('#startingBalanceInput');
+    if (step1Bal) step1Bal.value = state.startingBalance;
+    runAnalysis();
+    renderStep1Preview();
+    renderStep3();
+  };
+
+  $('#updateForecastBtn').addEventListener('click', applyForecastChanges);
+  $('#step3StartingBalance').addEventListener('change', applyForecastChanges);
+  $('#step3IncomeGrowth').addEventListener('change', applyForecastChanges);
+  $('#step3ExpenseGrowth').addEventListener('change', applyForecastChanges);
+
   renderCashFlowChart($('#cashflowChart'), f.projections);
   renderCategoryDonut($('#categoryDonut'), state.categoryBreakdown);
 
@@ -601,12 +706,14 @@ function renderStep4() {
         <button class="btn btn-secondary btn-sm" id="addDebtBtn">+ Add Debt</button>
       </div>
       <div id="debtRows">
-        ${state.debts.map((d, i) => renderDebtRow(d, i)).join('')}
+        ${state.debts.length > 0
+          ? state.debts.map((d, i) => renderDebtRow(d, i)).join('')
+          : '<div class="empty-state" style="padding:24px"><p>No debts entered. Click "+ Add Debt" to model a payoff plan.</p></div>'}
       </div>
       <div class="form-grid" style="margin-top:16px">
         <div class="form-group">
           <label for="monthlyExtra">Extra Monthly Payment</label>
-          <input type="number" id="monthlyExtra" value="200" min="0" step="50">
+          <input type="number" id="monthlyExtra" value="${state.monthlyExtra}" min="0" step="50">
           <span class="form-hint">Amount beyond minimum payments</span>
         </div>
         <div class="form-group" style="justify-content:flex-end">
@@ -620,29 +727,25 @@ function renderStep4() {
   html += renderStepActions(4);
   container.innerHTML = html;
 
-  // Bind debt form events
+  // Bind debt form events: always readDebtInputs() before mutating state.debts
   $('#addDebtBtn').addEventListener('click', () => {
+    readDebtInputs();
     state.debts.push({ name: 'New Debt', balance: 1000, apr: 15, minPayment: 50 });
+    state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
     renderStep4();
   });
 
   $('#calculateDebtBtn').addEventListener('click', () => {
     readDebtInputs();
-    const extra = parseFloat($('#monthlyExtra').value) || 0;
-    state.debtComparison = comparePayoffStrategies(state.debts, extra);
+    state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
     renderDebtResults();
   });
 
   bindDebtRowEvents();
   bindStepActions(container);
 
-  // Auto-calculate on first render
-  if (state.debtComparison) {
-    renderDebtResults();
-  } else {
-    state.debtComparison = comparePayoffStrategies(state.debts, 200);
-    renderDebtResults();
-  }
+  state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
+  renderDebtResults();
 }
 
 function renderDebtRow(debt, index) {
@@ -662,81 +765,121 @@ function renderDebtRow(debt, index) {
 function bindDebtRowEvents() {
   $$('.debt-remove').forEach(btn => {
     btn.addEventListener('click', (e) => {
+      readDebtInputs();
       const row = e.target.closest('.debt-row');
       const index = parseInt(row.dataset.index, 10);
       state.debts.splice(index, 1);
+      state.debtComparison = comparePayoffStrategies(state.debts, state.monthlyExtra);
       renderStep4();
     });
   });
 }
 
 function readDebtInputs() {
-  $$('.debt-row').forEach((row, i) => {
-    state.debts[i] = {
+  const rows = $$('.debt-row');
+  if (rows.length > 0) {
+    state.debts = Array.from(rows).map((row, i) => ({
       name: row.querySelector('.debt-name').value || `Debt ${i + 1}`,
-      balance: parseFloat(row.querySelector('.debt-balance').value) || 0,
-      apr: parseFloat(row.querySelector('.debt-apr').value) || 0,
-      minPayment: parseFloat(row.querySelector('.debt-min').value) || 0
-    };
-  });
+      balance: Math.max(0, parseFloat(row.querySelector('.debt-balance').value) || 0),
+      apr: Math.max(0, parseFloat(row.querySelector('.debt-apr').value) || 0),
+      minPayment: Math.max(0, parseFloat(row.querySelector('.debt-min').value) || 0)
+    }));
+  }
+  const extraEl = $('#monthlyExtra');
+  if (extraEl) {
+    const extraVal = parseFloat(extraEl.value);
+    state.monthlyExtra = Number.isFinite(extraVal) ? Math.max(0, extraVal) : 0;
+  }
 }
 
 function renderDebtResults() {
   const container = $('#debtResults');
+  if (state.debts.length === 0) {
+    container.innerHTML = `
+      <div class="card">
+        <div class="empty-state">
+          <h3>No debts entered</h3>
+          <p>Add one or more debts above to compare Snowball vs Avalanche payoff timelines and interest savings.</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   const c = state.debtComparison;
   if (!c) return;
 
   const comp = c.comparison;
   const winner = comp.recommendedStrategy;
+  const anyUnpayable = c.snowball.unpayable || c.avalanche.unpayable;
 
-  let html = `
-    <div class="callout ${winner === 'avalanche' ? 'callout-info' : 'callout-success'}">
-      <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-      <div><strong>Recommendation: ${winner === 'avalanche' ? 'Avalanche' : 'Snowball'} Method.</strong> ${comp.recommendationReason}</div>
-    </div>
+  let html = '';
 
-    <div class="stat-row">
-      <div class="stat-card" style="border-color:${winner === 'snowball' ? 'var(--accent)' : 'var(--border-color)'}">
-        <div class="stat-card-label">Snowball (Smallest First)</div>
-        <div class="stat-card-value">${formatMonthYear(c.snowball.monthsToPayoff)}</div>
-        <div class="stat-card-sub">Interest paid: ${fmt(c.snowball.totalInterestPaid)}</div>
-        ${winner === 'snowball' ? '<span class="badge badge-success" style="margin-top:8px">Recommended</span>' : ''}
+  if (anyUnpayable) {
+    html += `
+      <div class="callout callout-danger" role="alert">
+        <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div><strong>Unpayable Debt Warning (Negative Amortization):</strong> ${escapeHtml(comp.recommendationReason)}</div>
       </div>
-      <div class="stat-card" style="border-color:${winner === 'avalanche' ? 'var(--accent)' : 'var(--border-color)'}">
+    `;
+  } else {
+    html += `
+      <div class="callout ${winner === 'avalanche' ? 'callout-info' : 'callout-success'}">
+        <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        <div><strong>Recommendation: ${winner === 'avalanche' ? 'Avalanche' : 'Snowball'} Method.</strong> ${escapeHtml(comp.recommendationReason)}</div>
+      </div>
+    `;
+  }
+
+  html += `
+    <div class="stat-row">
+      <div class="stat-card" style="border-color:${!anyUnpayable && winner === 'snowball' ? 'var(--accent)' : 'var(--border-color)'}">
+        <div class="stat-card-label">Snowball (Smallest First)</div>
+        <div class="stat-card-value ${c.snowball.unpayable ? 'negative' : ''}">${c.snowball.unpayable ? 'Unpayable' : formatMonthYear(c.snowball.monthsToPayoff)}</div>
+        <div class="stat-card-sub">${c.snowball.unpayable ? `Cash paid before stop: ${fmt(c.snowball.totalPaid)}` : `Interest paid: ${fmt(c.snowball.totalInterestPaid)}`}</div>
+        ${!c.snowball.unpayable && winner === 'snowball' ? '<span class="badge badge-success" style="margin-top:8px">Recommended</span>' : ''}
+      </div>
+      <div class="stat-card" style="border-color:${!anyUnpayable && winner === 'avalanche' ? 'var(--accent)' : 'var(--border-color)'}">
         <div class="stat-card-label">Avalanche (Highest APR First)</div>
-        <div class="stat-card-value">${formatMonthYear(c.avalanche.monthsToPayoff)}</div>
-        <div class="stat-card-sub">Interest paid: ${fmt(c.avalanche.totalInterestPaid)}</div>
-        ${winner === 'avalanche' ? '<span class="badge badge-success" style="margin-top:8px">Recommended</span>' : ''}
+        <div class="stat-card-value ${c.avalanche.unpayable ? 'negative' : ''}">${c.avalanche.unpayable ? 'Unpayable' : formatMonthYear(c.avalanche.monthsToPayoff)}</div>
+        <div class="stat-card-sub">${c.avalanche.unpayable ? `Cash paid before stop: ${fmt(c.avalanche.totalPaid)}` : `Interest paid: ${fmt(c.avalanche.totalInterestPaid)}`}</div>
+        ${!c.avalanche.unpayable && winner === 'avalanche' ? '<span class="badge badge-success" style="margin-top:8px">Recommended</span>' : ''}
       </div>
       <div class="stat-card">
         <div class="stat-card-label">Avalanche Saves</div>
-        <div class="stat-card-value positive">${fmt(Math.abs(comp.interestSavedWithAvalanche))}</div>
-        <div class="stat-card-sub">${comp.monthsSavedWithAvalanche > 0 ? `${comp.monthsSavedWithAvalanche} months sooner` : comp.monthsSavedWithAvalanche < 0 ? `${Math.abs(comp.monthsSavedWithAvalanche)} months later` : 'Same timeline'} vs snowball</div>
+        <div class="stat-card-value ${anyUnpayable ? 'negative' : 'positive'}">${anyUnpayable ? 'N/A' : fmt(Math.abs(comp.interestSavedWithAvalanche))}</div>
+        <div class="stat-card-sub">${anyUnpayable
+          ? 'Increase monthly payment to compare'
+          : comp.monthsSavedWithAvalanche > 0
+            ? `${comp.monthsSavedWithAvalanche} months sooner`
+            : comp.monthsSavedWithAvalanche < 0
+              ? `${Math.abs(comp.monthsSavedWithAvalanche)} months later`
+              : 'Same timeline'} ${anyUnpayable ? '' : 'vs snowball'}</div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-header"><span class="card-title">Payoff Order Comparison</span></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px" class="payoff-grid">
+      <div class="payoff-grid">
         <div>
           <h4 style="margin-bottom:12px;color:var(--text-secondary);font-size:0.9rem">Snowball Order</h4>
-          ${c.snowball.debtPayoffOrder.map((d, i) => `
+          ${c.snowball.debtPayoffOrder.length > 0 ? c.snowball.debtPayoffOrder.map((d, i) => `
             <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-color)">
               <span style="width:28px;height:28px;border-radius:50%;background:var(--accent-light);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.8rem">${i + 1}</span>
               <span style="flex:1">${escapeHtml(d.name)}</span>
               <span style="color:var(--text-tertiary);font-size:0.85rem">Month ${d.payoffMonth}</span>
             </div>
-          `).join('')}
+          `).join('') : '<p style="color:var(--text-tertiary);font-size:0.85rem">No debts paid off under current payment budget.</p>'}
         </div>
         <div>
           <h4 style="margin-bottom:12px;color:var(--text-secondary);font-size:0.9rem">Avalanche Order</h4>
-          ${c.avalanche.debtPayoffOrder.map((d, i) => `
+          ${c.avalanche.debtPayoffOrder.length > 0 ? c.avalanche.debtPayoffOrder.map((d, i) => `
             <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-color)">
               <span style="width:28px;height:28px;border-radius:50%;background:var(--accent-light);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.8rem">${i + 1}</span>
               <span style="flex:1">${escapeHtml(d.name)}</span>
               <span style="color:var(--text-tertiary);font-size:0.85rem">Month ${d.payoffMonth}</span>
             </div>
-          `).join('')}
+          `).join('') : '<p style="color:var(--text-tertiary);font-size:0.85rem">No debts paid off under current payment budget.</p>'}
         </div>
       </div>
     </div>
@@ -799,16 +942,20 @@ function renderStep5() {
     const mVal = parseFloat($('#goalMonthly').value);
     const yVal = parseInt($('#goalYears').value, 10);
     const tVal = parseFloat($('#goalTarget').value);
-    gp.principal = Number.isFinite(pVal) ? pVal : 0;
-    gp.monthlyContribution = Number.isFinite(mVal) ? mVal : 0;
-    gp.years = Number.isFinite(yVal) ? yVal : 10;
-    gp.target = Number.isFinite(tVal) ? tVal : 50000;
-    gp.inflationRate = Number.isFinite(parseFloat($('#goalInflation').value)) ? parseFloat($('#goalInflation').value) : 2.5;
-    gp.hysaRate = Number.isFinite(parseFloat($('#goalHysa').value)) ? parseFloat($('#goalHysa').value) : 4.5;
-    gp.indexReturn = Number.isFinite(parseFloat($('#goalIndex').value)) ? parseFloat($('#goalIndex').value) : 7;
+    const infVal = parseFloat($('#goalInflation').value);
+    const hysaVal = parseFloat($('#goalHysa').value);
+    const idxVal = parseFloat($('#goalIndex').value);
+    gp.principal = Number.isFinite(pVal) ? Math.max(0, pVal) : 0;
+    gp.monthlyContribution = Number.isFinite(mVal) ? Math.max(0, mVal) : 0;
+    gp.years = Math.max(1, Math.min(50, yVal || 10));
+    $('#goalYears').value = gp.years;
+    gp.target = Number.isFinite(tVal) ? Math.max(0, tVal) : 50000;
+    gp.inflationRate = Number.isFinite(infVal) ? Math.max(0, Math.min(20, infVal)) : 2.5;
+    gp.hysaRate = Number.isFinite(hysaVal) ? Math.max(0, Math.min(20, hysaVal)) : 4.5;
+    gp.indexReturn = Number.isFinite(idxVal) ? Math.max(0, Math.min(30, idxVal)) : 7;
 
-    // Recalculate compound data
-    const monthlyLeak = state.detection?.summary.potentialMonthlySavings || 0;
+    // Recalculate compound data using ONLY recurring monthly leak savings
+    const monthlyLeak = getMonthlyRecurringLeak();
     state.compoundData = {
       vehicles: compareSavingsVehicles({
         principal: gp.principal,
@@ -822,6 +969,7 @@ function renderStep5() {
       }),
       leakImpact: calculateLeakRedirectImpact({
         monthlyLeakAmount: monthlyLeak,
+        baseMonthlyContribution: gp.monthlyContribution,
         years: gp.years,
         annualRate: gp.indexReturn,
         inflationRate: gp.inflationRate,
@@ -852,6 +1000,7 @@ function renderGoalResults() {
   const v = cd.vehicles;
   const leak = cd.leakImpact;
   const goal = cd.goal;
+  const monthlyLeak = getMonthlyRecurringLeak();
 
   let html = `
     <div class="stat-row">
@@ -883,7 +1032,7 @@ function renderGoalResults() {
     html += `
       <div class="callout callout-success">
         <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-        <div><strong>Subscription Leak Redirect:</strong> Redirecting <strong>${fmt(leak.monthlyLeakAmount)}/month</strong> in detected leaks into an index fund grows to <strong>${fmtCompact(leak.additionalNominal)}</strong> extra over ${gp.years} years. That is <strong>${leak.growthMultiple}x</strong> your total contributions of ${fmtCompact(leak.totalLeakRedirected)}.</div>
+        <div><strong>Subscription Leak Redirect:</strong> Redirecting <strong>${fmt(leak.monthlyLeakAmount)}/month</strong> in recurring leaks into an index fund grows to <strong>${fmtCompact(leak.additionalNominal)}</strong> extra over ${gp.years} years. That is <strong>${leak.growthMultiple}x</strong> your total redirected contributions of ${fmtCompact(leak.totalLeakRedirected)}.</div>
       </div>
     `;
   }
@@ -893,7 +1042,7 @@ function renderGoalResults() {
     <div class="callout ${goal.achievable ? 'callout-success' : 'callout-warning'}">
       <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       <div><strong>Goal: ${fmtCompact(gp.target)}</strong> ${goal.achievable
-        ? `reachable in <strong>${formatMonthYear(goal.monthsToGoal)}</strong> with ${fmt(gp.monthlyContribution + (state.detection?.summary.potentialMonthlySavings || 0))}/mo (including leak redirect). Final real value: ${fmtCompact(goal.finalReal)}.`
+        ? `reachable in <strong>${formatMonthYear(goal.monthsToGoal)}</strong> with ${fmt(gp.monthlyContribution + monthlyLeak)}/mo (including recurring leak redirect). Final real value: ${fmtCompact(goal.finalReal)}.`
         : `not reachable within 100 years at current contribution levels. Increase monthly contributions or lower the target.`}</div>
     </div>
   `;
@@ -905,7 +1054,7 @@ function renderGoalResults() {
         <span class="card-title">Index Fund Growth Projection (P10 / P50 / P90)</span>
         <div style="display:flex;gap:8px;align-items:center">
           <label style="font-size:0.85rem;color:var(--text-secondary);display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="showRealToggle"> Inflation-adjusted
+            <input type="checkbox" id="showRealToggle"> Inflation-adjusted (all charts)
           </label>
         </div>
       </div>
@@ -925,7 +1074,7 @@ function renderGoalResults() {
   if (leak.monthlyLeakAmount > 0) {
     html += `
       <div class="card">
-        <div class="card-header"><span class="card-title">Impact of Redirecting Subscription Leaks</span></div>
+        <div class="card-header"><span class="card-title">Impact of Redirecting Recurring Subscription Leaks</span></div>
         <div class="chart-container" id="leakImpactChart"></div>
       </div>
     `;
@@ -933,43 +1082,68 @@ function renderGoalResults() {
 
   container.innerHTML = html;
 
-  // Render charts
-  const renderFan = (showReal) => {
-    const detLine = v.index.yearlySnapshots.map(s => ({
-      year: s.year,
-      value: showReal ? s.realBalance : s.nominalBalance
-    }));
+  // Render all 3 Step 5 charts in sync with #showRealToggle
+  const renderAllStep5Charts = (showReal) => {
+    const detLine = [
+      { year: 0, value: gp.principal },
+      ...v.index.yearlySnapshots.map(s => ({
+        year: s.year,
+        value: showReal ? s.realBalance : s.nominalBalance
+      }))
+    ];
     renderCompoundFanChart($('#compoundFanChart'), v.index.bands.yearlyBands, {
       showReal,
       deterministicLine: detLine,
-      deterministicLabel: 'Expected (deterministic)',
+      deterministicLabel: showReal ? 'Expected (real)' : 'Expected (deterministic)',
       initialValue: gp.principal
     });
+
+    const hysaLine = [
+      { year: 0, value: gp.principal },
+      ...v.hysa.yearlySnapshots.map(s => ({
+        year: s.year,
+        value: showReal ? s.realBalance : s.nominalBalance
+      }))
+    ];
+    const indexLine = [
+      { year: 0, value: gp.principal },
+      ...v.index.yearlySnapshots.map(s => ({
+        year: s.year,
+        value: showReal ? s.realBalance : s.nominalBalance
+      }))
+    ];
+    renderComparisonChart($('#comparisonChart'), [
+      { name: `HYSA (${gp.hysaRate}%${showReal ? ', real' : ''})`, color: 'var(--info)', points: hysaLine },
+      { name: `Index Fund (${gp.indexReturn}%${showReal ? ', real' : ''})`, color: 'var(--accent)', points: indexLine }
+    ]);
+
+    if (leak.monthlyLeakAmount > 0 && $('#leakImpactChart')) {
+      const withLeak = [
+        { year: 0, value: gp.principal },
+        ...leak.yearlyBreakdown.map(y => ({
+          year: y.year,
+          value: showReal ? y.withRedirectReal : y.withRedirect
+        }))
+      ];
+      const withoutLeak = [
+        { year: 0, value: gp.principal },
+        ...leak.yearlyBreakdown.map(y => ({
+          year: y.year,
+          value: showReal ? y.withoutRedirectReal : y.withoutRedirect
+        }))
+      ];
+      renderComparisonChart($('#leakImpactChart'), [
+        { name: showReal ? 'Without Leak Redirect (real)' : 'Without Leak Redirect', color: 'var(--text-tertiary)', points: withoutLeak },
+        { name: showReal ? 'With Leak Redirect (real)' : 'With Leak Redirect', color: 'var(--success)', points: withLeak }
+      ]);
+    }
   };
 
-  renderFan(false);
+  renderAllStep5Charts(false);
 
   $('#showRealToggle').addEventListener('change', (e) => {
-    renderFan(e.target.checked);
+    renderAllStep5Charts(e.target.checked);
   });
-
-  // Comparison chart
-  const hysaLine = [{ year: 0, value: gp.principal }, ...v.hysa.yearlySnapshots.map(s => ({ year: s.year, value: s.nominalBalance }))];
-  const indexLine = [{ year: 0, value: gp.principal }, ...v.index.yearlySnapshots.map(s => ({ year: s.year, value: s.nominalBalance }))];
-  renderComparisonChart($('#comparisonChart'), [
-    { name: `HYSA (${gp.hysaRate}%)`, color: 'var(--info)', points: hysaLine },
-    { name: `Index Fund (${gp.indexReturn}%)`, color: 'var(--accent)', points: indexLine }
-  ]);
-
-  // Leak impact chart
-  if (leak.monthlyLeakAmount > 0 && $('#leakImpactChart')) {
-    const withLeak = [{ year: 0, value: gp.principal }, ...leak.yearlyBreakdown.map(y => ({ year: y.year, value: y.withRedirect }))];
-    const withoutLeak = [{ year: 0, value: gp.principal }, ...leak.yearlyBreakdown.map(y => ({ year: y.year, value: y.withoutRedirect }))];
-    renderComparisonChart($('#leakImpactChart'), [
-      { name: 'Without Leak Redirect', color: 'var(--text-tertiary)', points: withoutLeak },
-      { name: 'With Leak Redirect', color: 'var(--success)', points: withLeak }
-    ]);
-  }
 }
 
 // ---------- Step 6: Export ----------
@@ -1158,11 +1332,9 @@ function init() {
   initStep1();
   registerServiceWorker();
 
-  // Update step button disabled states
-  $$('.step-btn').forEach(btn => {
-    const s = parseInt(btn.dataset.step, 10);
-    btn.disabled = !canNavigateToStep(s);
-  });
+  // Instant first-10-seconds live state: pre-select Young Professional,
+  // run analysis, unlock all 6 step buttons, and render live preview chart in Step 1.
+  selectPreset('young-professional');
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -111,9 +111,13 @@ export function detectRecurringCharges(transactions, options = {}) {
     const category = txns[0].category || 'Subscription';
     const priceHikes = detectPriceHikes(txns, category);
 
-    // Calculate monthly cost (average of recent amounts)
+    // Calculate current monthly cost:
+    // Use latest charge for fixed/subscription categories (reflects post-hike price),
+    // and recent 3-month average for variable categories (e.g. seasonal utilities).
     const recentAmounts = amounts.slice(-3);
-    const monthlyCost = recentAmounts.reduce((a, b) => a + b, 0) / recentAmounts.length;
+    const monthlyCost = !VARIABLE_CATEGORIES.has(category)
+      ? amounts[amounts.length - 1]
+      : recentAmounts.reduce((a, b) => a + b, 0) / recentAmounts.length;
 
     // Average interval in days
     const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
@@ -373,9 +377,9 @@ export function detectFeeLeaks(transactions) {
     let frequency;
 
     if (count === 1) {
-      // Single occurrence: treat as one-time charge, count once per year
+      // Single occurrence: classify explicit annual fees as recurring annual, others as one-time
       annualizedImpact = avgAmount;
-      frequency = 'one-time';
+      frequency = /\bannual\b/i.test(g.description) ? 'annual' : 'one-time';
     } else {
       // Compute average interval between occurrences
       const intervals = [];
@@ -392,15 +396,17 @@ export function detectFeeLeaks(transactions) {
         // Roughly monthly
         annualizedImpact = avgAmount * 12;
         frequency = 'monthly';
-      } else if (avgInterval < 20) {
+      } else if (avgInterval > 0 && avgInterval < 20) {
         // More frequent than monthly (weekly, etc.)
         annualizedImpact = avgAmount * (365 / avgInterval);
         frequency = 'frequent';
+      } else if (avgInterval === 0) {
+        // Same-day occurrences: avoid divide-by-zero
+        annualizedImpact = g.totalAmount;
+        frequency = 'one-time';
       } else {
-        // Irregular: use observed rate scaled to a year
-        const daysSpan = daysBetween(sortedDates[0], sortedDates[sortedDates.length - 1]);
-        const perYear = daysSpan > 0 ? (count / daysSpan) * 365 : count;
-        annualizedImpact = avgAmount * perYear;
+        // Irregular: annualize from average interval (avoids fencepost inflation)
+        annualizedImpact = avgAmount * (365 / avgInterval);
         frequency = 'irregular';
       }
     }
@@ -488,9 +494,9 @@ export function runFullDetection(transactions) {
   ) / 100;
 
   // --- Recurring annual savings ---
-  // Annual fees (count once per year, not 12x).
+  // Annual and irregular recurring fees (count at their annualized impact).
   const annualFeeImpact = feeLeaks
-    .filter(f => f.frequency === 'annual')
+    .filter(f => f.frequency === 'annual' || f.frequency === 'irregular')
     .reduce((sum, f) => sum + f.annualizedImpact, 0);
 
   const totalAnnualRecurringSavings = Math.round(
@@ -520,7 +526,8 @@ export function runFullDetection(transactions) {
       monthlyRecurringSavings: totalMonthlyRecurringSavings,
       annualRecurringSavings: totalAnnualRecurringSavings,
       totalAnnualizedSavings,
-      potentialMonthlySavings: Math.round(totalAnnualizedSavings / 12 * 100) / 100
+      // Monthly recurring savings only (excludes one-time refunds)
+      potentialMonthlySavings: Math.round((totalAnnualRecurringSavings / 12) * 100) / 100
     }
   };
 }

@@ -85,7 +85,8 @@ export function forecastCashFlow(transactions, options = {}) {
     monthlyIncomeOverride = null,
     monthlyExpenseOverride = null,
     incomeGrowthRate = 0,
-    expenseGrowthRate = 0
+    expenseGrowthRate = 0,
+    startDate = null
   } = options;
 
   const averages = calculateAverages(transactions);
@@ -96,10 +97,37 @@ export function forecastCashFlow(transactions, options = {}) {
   let balance = startingBalance;
   let minBalance = startingBalance;
   let minBalanceMonth = 0;
+  let troughIsStartingBalance = true;
 
-  const now = new Date();
-  const startYear = now.getFullYear();
-  const startMonth = now.getMonth();
+  // Deterministic anchor: month AFTER the latest transaction, falling back to
+  // options.startDate or 2025-07 (never wall-clock new Date()).
+  let startYear = 2025;
+  let startMonth = 6; // 0-indexed July -> 2025-07
+
+  if (startDate instanceof Date && !isNaN(startDate.getTime())) {
+    startYear = startDate.getFullYear();
+    startMonth = startDate.getMonth();
+  } else if (typeof startDate === 'string') {
+    const match = startDate.trim().match(/^(\d{4})-(\d{1,2})/);
+    if (match) {
+      startYear = parseInt(match[1], 10);
+      startMonth = parseInt(match[2], 10) - 1;
+    }
+  } else if (transactions && transactions.length > 0) {
+    let latestDate = null;
+    for (const t of transactions) {
+      if (t.date instanceof Date && !isNaN(t.date.getTime())) {
+        if (!latestDate || t.date > latestDate) {
+          latestDate = t.date;
+        }
+      }
+    }
+    if (latestDate) {
+      const nextMonth = new Date(latestDate.getFullYear(), latestDate.getMonth() + 1, 1);
+      startYear = nextMonth.getFullYear();
+      startMonth = nextMonth.getMonth();
+    }
+  }
 
   for (let i = 0; i < 12; i++) {
     const monthDate = new Date(startYear, startMonth + i, 1);
@@ -115,6 +143,7 @@ export function forecastCashFlow(transactions, options = {}) {
     if (balance < minBalance) {
       minBalance = balance;
       minBalanceMonth = i;
+      troughIsStartingBalance = false;
     }
 
     projections.push({
@@ -128,15 +157,15 @@ export function forecastCashFlow(transactions, options = {}) {
     });
   }
 
-  // Calculate emergency runway (months until balance hits 0 with no income)
+  // Calculate emergency runway to 1 decimal, clamped >= 0
   const avgMonthlyExpenses = monthlyExpenses;
   const emergencyRunway = avgMonthlyExpenses > 0
-    ? Math.floor(startingBalance / avgMonthlyExpenses)
+    ? Math.max(0, Math.round((startingBalance / avgMonthlyExpenses) * 10) / 10)
     : 0;
 
-  // Calculate runway from minimum projected balance
+  // Calculate runway from minimum projected balance to 1 decimal, clamped >= 0
   const runwayFromTrough = avgMonthlyExpenses > 0
-    ? Math.floor(minBalance / avgMonthlyExpenses)
+    ? Math.max(0, Math.round((minBalance / avgMonthlyExpenses) * 10) / 10)
     : 0;
 
   const endingBalance = projections[projections.length - 1].balance;
@@ -148,13 +177,15 @@ export function forecastCashFlow(transactions, options = {}) {
     endingBalance: Math.round(endingBalance * 100) / 100,
     minBalance: Math.round(minBalance * 100) / 100,
     minBalanceMonth,
-    minBalanceMonthName: projections[minBalanceMonth]?.monthName || 'N/A',
+    minBalanceMonthName: troughIsStartingBalance
+      ? 'Starting Balance'
+      : (projections[minBalanceMonth]?.monthName || 'N/A'),
     totalNet12mo: Math.round(totalNet * 100) / 100,
     avgMonthlyIncome: Math.round(monthlyIncome * 100) / 100,
     avgMonthlyExpenses: Math.round(monthlyExpenses * 100) / 100,
     avgMonthlyNet: Math.round((monthlyIncome - monthlyExpenses) * 100) / 100,
     emergencyRunwayMonths: emergencyRunway,
-    runwayFromTroughMonths: Math.max(0, runwayFromTrough),
+    runwayFromTroughMonths: runwayFromTrough,
     monthsAnalyzed: averages.monthsAnalyzed
   };
 }
@@ -187,31 +218,44 @@ export function calculateAvalanche(debts, monthlyExtra = 0) {
  * @returns {object}
  */
 export function calculatePayoff(debts, monthlyExtra, strategy) {
-  // Deep copy debts
-  const remaining = debts.map(d => ({
-    name: d.name,
-    balance: d.balance,
-    apr: d.apr,
-    minPayment: d.minPayment,
-    originalBalance: d.balance,
-    paidOff: false,
-    payoffMonth: null
-  }));
+  let rollingExtra = Math.max(0, Number(monthlyExtra) || 0);
+
+  // Deep copy debts with inputs clamped >= 0
+  const remaining = (debts || []).map((d, idx) => {
+    const bal = Math.max(0, Number(d.balance) || 0);
+    return {
+      name: d.name || `Debt ${idx + 1}`,
+      balance: bal,
+      apr: Math.max(0, Number(d.apr) || 0),
+      minPayment: Math.max(0, Number(d.minPayment) || 0),
+      originalBalance: bal,
+      origIndex: idx,
+      paidOff: bal <= 0.005,
+      payoffMonth: bal <= 0.005 ? 0 : null
+    };
+  });
 
   const schedule = [];
   let month = 0;
   let totalInterestPaid = 0;
+  let actualTotalPaid = 0;
+  let unpayable = false;
   const maxMonths = 600; // 50 years safety cap
 
-  while (remaining.some(d => d.balance > 0.005) && month < maxMonths) {
+  while (remaining.some(d => !d.paidOff && d.balance > 0.005) && month < maxMonths) {
     month++;
 
-    // Sort by strategy
-    const active = remaining.filter(d => d.balance > 0.005);
+    // Sort active debts with deterministic tie-breakers
+    const active = remaining.filter(d => !d.paidOff && d.balance > 0.005);
     if (strategy === 'snowball') {
-      active.sort((a, b) => a.balance - b.balance);
+      active.sort((a, b) => (a.balance - b.balance) || (b.apr - a.apr) || (a.origIndex - b.origIndex));
     } else {
-      active.sort((a, b) => b.apr - a.apr);
+      active.sort((a, b) => (b.apr - a.apr) || (a.balance - b.balance) || (a.origIndex - b.origIndex));
+    }
+
+    // Track pre-interest balance to detect negative amortization
+    for (const d of active) {
+      d.prevBalance = d.balance;
     }
 
     // Accrue interest
@@ -222,19 +266,26 @@ export function calculatePayoff(debts, monthlyExtra, strategy) {
       totalInterestPaid += interest;
     }
 
-    // Pay minimums on all active debts
-    let extraRemaining = monthlyExtra;
+    // Pay minimums on all active debts; roll any unused minimum into extraRemaining same month
+    let extraRemaining = rollingExtra;
     for (const d of active) {
       const payment = Math.min(d.minPayment, d.balance);
       d.balance -= payment;
+      actualTotalPaid += payment;
+      if (payment < d.minPayment) {
+        extraRemaining += (d.minPayment - payment);
+      }
     }
 
-    // Apply extra to target debt
-    const target = active[0];
-    if (target && extraRemaining > 0 && target.balance > 0) {
-      const extraPayment = Math.min(extraRemaining, target.balance);
-      target.balance -= extraPayment;
-      extraRemaining -= extraPayment;
+    // Spill extra cash down the priority order in the same month
+    for (const target of active) {
+      if (extraRemaining <= 0.005) break;
+      if (target.balance > 0) {
+        const extraPayment = Math.min(extraRemaining, target.balance);
+        target.balance -= extraPayment;
+        actualTotalPaid += extraPayment;
+        extraRemaining -= extraPayment;
+      }
     }
 
     // Check for newly paid off debts
@@ -243,8 +294,8 @@ export function calculatePayoff(debts, monthlyExtra, strategy) {
         d.balance = 0;
         d.paidOff = true;
         d.payoffMonth = month;
-        // Roll its minimum payment into extra for next month
-        monthlyExtra += d.minPayment;
+        // Roll its minimum payment into extra for subsequent months
+        rollingExtra += d.minPayment;
       }
     }
 
@@ -259,22 +310,39 @@ export function calculatePayoff(debts, monthlyExtra, strategy) {
       totalRemaining: Math.round(remaining.reduce((sum, d) => sum + d.balance, 0) * 100) / 100
     };
     schedule.push(monthEntry);
+
+    // Detect negative amortization / zero progress across all active debts
+    const stillActive = remaining.filter(d => !d.paidOff && d.balance > 0.005);
+    if (
+      stillActive.length > 0 &&
+      stillActive.length === active.length &&
+      active.every(d => d.balance >= d.prevBalance - 1e-9)
+    ) {
+      unpayable = true;
+      break;
+    }
   }
 
-  const totalPaid = debts.reduce((sum, d) => sum + d.balance, 0) + totalInterestPaid;
-  const totalPrincipal = debts.reduce((sum, d) => sum + d.balance, 0);
+  if (remaining.some(d => !d.paidOff && d.balance > 0.005)) {
+    unpayable = true;
+  }
+
+  const paidOff = !unpayable;
+  const totalPrincipal = remaining.reduce((sum, d) => sum + d.originalBalance, 0);
 
   return {
     strategy,
-    monthsToPayoff: month,
-    payoffDate: formatMonthYear(month),
+    paidOff,
+    unpayable,
+    monthsToPayoff: paidOff ? month : null,
+    payoffDate: paidOff ? formatMonthYear(month) : 'Unpayable',
     totalInterestPaid: Math.round(totalInterestPaid * 100) / 100,
-    totalPaid: Math.round(totalPaid * 100) / 100,
+    totalPaid: Math.round(actualTotalPaid * 100) / 100,
     totalPrincipal: Math.round(totalPrincipal * 100) / 100,
     schedule,
     debtPayoffOrder: remaining
-      .filter(d => d.paidOff)
-      .sort((a, b) => a.payoffMonth - b.payoffMonth)
+      .filter(d => d.paidOff && d.payoffMonth > 0)
+      .sort((a, b) => (a.payoffMonth - b.payoffMonth) || (a.origIndex - b.origIndex))
       .map(d => ({ name: d.name, payoffMonth: d.payoffMonth }))
   };
 }
@@ -289,6 +357,48 @@ export function comparePayoffStrategies(debts, monthlyExtra = 0) {
   const snowball = calculateSnowball(debts, monthlyExtra);
   const avalanche = calculateAvalanche(debts, monthlyExtra);
 
+  if (snowball.unpayable && avalanche.unpayable) {
+    return {
+      snowball,
+      avalanche,
+      comparison: {
+        unpayable: true,
+        interestSavedWithAvalanche: 0,
+        monthsSavedWithAvalanche: 0,
+        recommendedStrategy: 'avalanche',
+        recommendationReason: 'Current payments do not cover accruing interest or exceed 50 years. Increase your monthly payment to pay off these debts.'
+      }
+    };
+  }
+
+  if (snowball.unpayable && !avalanche.unpayable) {
+    return {
+      snowball,
+      avalanche,
+      comparison: {
+        unpayable: false,
+        interestSavedWithAvalanche: 0,
+        monthsSavedWithAvalanche: 0,
+        recommendedStrategy: 'avalanche',
+        recommendationReason: 'Avalanche pays off your debts under this budget, while Snowball does not cover accruing interest.'
+      }
+    };
+  }
+
+  if (!snowball.unpayable && avalanche.unpayable) {
+    return {
+      snowball,
+      avalanche,
+      comparison: {
+        unpayable: false,
+        interestSavedWithAvalanche: 0,
+        monthsSavedWithAvalanche: 0,
+        recommendedStrategy: 'snowball',
+        recommendationReason: 'Snowball pays off your debts under this budget, while Avalanche does not cover accruing interest.'
+      }
+    };
+  }
+
   const interestSaved = snowball.totalInterestPaid - avalanche.totalInterestPaid;
   const monthsSaved = snowball.monthsToPayoff - avalanche.monthsToPayoff;
 
@@ -296,6 +406,7 @@ export function comparePayoffStrategies(debts, monthlyExtra = 0) {
     snowball,
     avalanche,
     comparison: {
+      unpayable: false,
       interestSavedWithAvalanche: Math.round(interestSaved * 100) / 100,
       monthsSavedWithAvalanche: monthsSaved,
       recommendedStrategy: interestSaved > 0 ? 'avalanche' : 'snowball',
@@ -310,10 +421,13 @@ export function comparePayoffStrategies(debts, monthlyExtra = 0) {
 
 /**
  * Format a month count as "X years Y months" or "Y months".
- * @param {number} months
+ * @param {number | null} months
  * @returns {string}
  */
 export function formatMonthYear(months) {
+  if (months === null || months === undefined || !Number.isFinite(months)) {
+    return 'Unpayable';
+  }
   if (months < 12) {
     return `${months} month${months === 1 ? '' : 's'}`;
   }

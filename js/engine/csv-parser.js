@@ -31,8 +31,9 @@ export function parseCSV(csvText) {
 
   // Map common column name variants
   const colMap = mapColumns(headers);
-  if (colMap.date === -1 || colMap.amount === -1) {
-    errors.push('CSV must contain at least a date and amount column');
+  const hasSplitDebitCredit = colMap.amount === -1 && (colMap.debit !== -1 || colMap.credit !== -1);
+  if (colMap.date === -1 || (colMap.amount === -1 && !hasSplitDebitCredit)) {
+    errors.push('CSV must contain a date column and either an amount column or debit/credit columns');
     return { transactions, errors };
   }
 
@@ -48,7 +49,6 @@ export function parseCSV(csvText) {
     }
 
     const dateStr = values[colMap.date]?.trim();
-    const amountStr = values[colMap.amount]?.trim();
     const descStr = colMap.description !== -1 ? values[colMap.description]?.trim() : '';
     const catStr = colMap.category !== -1 ? values[colMap.category]?.trim() : '';
     const typeStr = colMap.type !== -1 ? values[colMap.type]?.trim() : '';
@@ -60,11 +60,45 @@ export function parseCSV(csvText) {
       continue;
     }
 
-    // Parse amount
-    const amount = parseAmount(amountStr);
-    if (amount === null) {
-      errors.push(`Row ${i + 1}: invalid amount "${amountStr}"`);
-      continue;
+    // Parse amount (single column or split debit/credit columns)
+    let amount = null;
+    if (colMap.amount !== -1) {
+      const amountStr = values[colMap.amount]?.trim();
+      amount = parseAmount(amountStr);
+      if (amount === null) {
+        errors.push(`Row ${i + 1}: invalid amount "${amountStr}"`);
+        continue;
+      }
+      // Apply sign negation when type column explicitly indicates debit/dr/withdrawal
+      if (amount > 0 && /^(debit|dr|withdrawal)$/i.test(typeStr)) {
+        amount = -amount;
+      }
+    } else {
+      const debitStr = colMap.debit !== -1 ? values[colMap.debit]?.trim() : '';
+      const creditStr = colMap.credit !== -1 ? values[colMap.credit]?.trim() : '';
+      if (!debitStr && !creditStr) {
+        errors.push(`Row ${i + 1}: missing debit and credit amounts`);
+        continue;
+      }
+      let debitVal = 0;
+      let creditVal = 0;
+      if (debitStr) {
+        const parsedDebit = parseAmount(debitStr);
+        if (parsedDebit === null) {
+          errors.push(`Row ${i + 1}: invalid debit amount "${debitStr}"`);
+          continue;
+        }
+        debitVal = Math.abs(parsedDebit);
+      }
+      if (creditStr) {
+        const parsedCredit = parseAmount(creditStr);
+        if (parsedCredit === null) {
+          errors.push(`Row ${i + 1}: invalid credit amount "${creditStr}"`);
+          continue;
+        }
+        creditVal = Math.abs(parsedCredit);
+      }
+      amount = Math.round((creditVal - debitVal) * 100) / 100;
     }
 
     transactions.push({
@@ -126,11 +160,13 @@ export function parseCSVLine(line) {
  * @returns {{ date: number, amount: number, description: number, category: number, type: number }}
  */
 function mapColumns(headers) {
-  const map = { date: -1, amount: -1, description: -1, category: -1, type: -1 };
+  const map = { date: -1, amount: -1, debit: -1, credit: -1, description: -1, category: -1, type: -1 };
   const assignedCols = new Set();
 
   const dateVariants = ['date', 'transaction date', 'trans date', 'posting date', 'posted'];
   const amountVariants = ['amount', 'transaction amount', 'value', 'sum', 'debit/credit'];
+  const debitVariants = ['debit', 'withdrawal', 'withdrawals', 'outflow', 'debit amount'];
+  const creditVariants = ['credit', 'deposit', 'deposits', 'inflow', 'credit amount'];
   const descVariants = ['description', 'memo', 'name', 'payee', 'merchant', 'details'];
   const catVariants = ['category', 'class'];
   const typeVariants = ['type', 'transaction type', 'dr/cr', 'direction'];
@@ -139,10 +175,7 @@ function mapColumns(headers) {
   // Uses word-boundary-like matching to avoid "transaction date" matching "transaction".
   function matches(header, variants) {
     return variants.some(v => {
-      // Exact match or header starts/ends with the variant as a distinct phrase
       if (header === v) return true;
-      // Check word-boundary containment: " transaction date " contains " date " but
-      // we want the most specific match. Use padded string contains.
       const padded = ' ' + header + ' ';
       return padded.includes(' ' + v + ' ');
     });
@@ -160,6 +193,16 @@ function mapColumns(headers) {
     }
     if (map.amount === -1 && matches(h, amountVariants)) {
       map.amount = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.debit === -1 && matches(h, debitVariants)) {
+      map.debit = i;
+      assignedCols.add(i);
+      continue;
+    }
+    if (map.credit === -1 && matches(h, creditVariants)) {
+      map.credit = i;
       assignedCols.add(i);
       continue;
     }
@@ -184,7 +227,24 @@ function mapColumns(headers) {
 }
 
 /**
- * Parse a date string into a Date object.
+ * Construct a Date and verify calendar round-trip (rejects invalid dates like 2025-02-31).
+ * @param {number} year
+ * @param {number} month - 1-indexed (1-12)
+ * @param {number} day - 1-indexed (1-31)
+ * @returns {Date | null}
+ */
+function makeValidDate(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(year, month - 1, day);
+  if (isNaN(d.getTime())) return null;
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return d;
+}
+
+/**
+ * Parse a date string into a Date object with strict calendar validation.
  * Supports: YYYY-MM-DD, MM/DD/YYYY, DD/MM/YYYY, MM-DD-YYYY
  * @param {string} str
  * @returns {Date | null}
@@ -193,25 +253,23 @@ export function parseDate(str) {
   if (!str) return null;
   const s = str.trim();
 
-  // YYYY-MM-DD or YYYY/MM/DD
-  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  // YYYY-MM-DD or YYYY/MM/DD (with optional ISO time suffix)
+  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
   if (m) {
-    const d = new Date(parseInt(m[1]), parseInt(m[2]) - 1, parseInt(m[3]));
-    return isNaN(d.getTime()) ? null : d;
+    return makeValidDate(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10));
   }
 
   // MM/DD/YYYY or MM-DD-YYYY (US format, assume month first for values <= 12)
-  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:\s.*)?$/);
   if (m) {
-    let a = parseInt(m[1]);
-    let b = parseInt(m[2]);
+    const a = parseInt(m[1], 10);
+    const b = parseInt(m[2], 10);
+    const year = parseInt(m[3], 10);
     // If first value > 12, it must be day (DD/MM/YYYY)
     if (a > 12) {
-      const d = new Date(parseInt(m[3]), b - 1, a);
-      return isNaN(d.getTime()) ? null : d;
+      return makeValidDate(year, b, a);
     }
-    const d = new Date(parseInt(m[3]), a - 1, b);
-    return isNaN(d.getTime()) ? null : d;
+    return makeValidDate(year, a, b);
   }
 
   return null;
@@ -219,30 +277,47 @@ export function parseDate(str) {
 
 /**
  * Parse an amount string into a number.
- * Handles: $1,234.56, -50.00, (50.00), +100
+ * Handles: $1,234.56, EUR/GBP/JPY/INR symbols, -50.00, 50.00-, (50.00), +100, DR/CR
+ * Rejects malformed strings like "12.34abc".
  * @param {string} str
  * @returns {number | null}
  */
 export function parseAmount(str) {
   if (!str) return null;
   let s = str.trim();
+  if (!s) return null;
 
   // Handle parentheses as negative: (50.00) -> -50.00
   let negative = false;
   if (s.startsWith('(') && s.endsWith(')')) {
     negative = true;
-    s = s.slice(1, -1);
+    s = s.slice(1, -1).trim();
   }
 
-  // Remove currency symbols, commas, spaces
-  s = s.replace(/[$,\s]/g, '');
-
   // Handle trailing DR/CR
-  if (/DR$/i.test(s)) { negative = true; s = s.replace(/DR$/i, ''); }
-  if (/CR$/i.test(s)) { s = s.replace(/CR$/i, ''); }
+  if (/\bDR$/i.test(s) || /DR$/i.test(s)) {
+    negative = true;
+    s = s.replace(/DR$/i, '').trim();
+  } else if (/\bCR$/i.test(s) || /CR$/i.test(s)) {
+    s = s.replace(/CR$/i, '').trim();
+  }
 
-  const num = parseFloat(s);
-  if (isNaN(num)) return null;
+  // Handle trailing minus sign: 50.00- -> -50.00
+  if (s.endsWith('-')) {
+    negative = true;
+    s = s.slice(0, -1).trim();
+  }
+
+  // Strip supported currency symbols ($, €, £, ¥, ₹), commas, and spaces
+  s = s.replace(/[$€£¥₹,\s]/g, '');
+
+  // Strict numeric validation (rejects trailing garbage like "12.34abc")
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) {
+    return null;
+  }
+
+  const num = Number(s);
+  if (!Number.isFinite(num)) return null;
 
   return negative ? -Math.abs(num) : num;
 }
@@ -260,34 +335,29 @@ export function formatDate(date) {
 }
 
 /**
- * Auto-categorize a transaction based on description keywords.
+ * Auto-categorize a transaction based on word-boundary description regexes.
  * @param {string} description
  * @returns {string}
  */
+const CATEGORY_PATTERNS = [
+  ['Rent/Mortgage', [/\brent\b/i, /\bmortgage\b/i, /\blandlord\b/i, /\bproperty management\b/i, /\bhoa\b/i]],
+  ['Income', [/\bpayroll\b/i, /\bsalary\b/i, /\bdeposit\b/i, /\bpayment received\b/i, /\brefund\b/i, /\binterest\b/i, /\bdividend\b/i]],
+  ['Fees', [/\bfee\b/i, /\bcharge\b/i, /\bpenalty\b/i, /\boverdraft\b/i, /\batm fee\b/i, /\blate fee\b/i, /\bservice charge\b/i, /\bannual fee\b/i, /\bmaintenance fee\b/i, /\bsurcharge\b/i]],
+  ['Utilities', [/\belectric\b/i, /\bwater\b/i, /\bgas company\b/i, /\binternet\b/i, /\bcomcast\b/i, /\bverizon\b/i, /\bat&t\b/i, /\butility\b/i, /\bpower\b/i]],
+  ['Health', [/\bpharmacy\b/i, /\bcvs\b/i, /\bwalgreens\b/i, /\bdoctor\b/i, /\bhospital\b/i, /\bgym\b/i, /\bfitness\b/i, /\bmedical\b/i, /\bdental\b/i]],
+  ['Groceries', [/\bgrocer(?:y|ies)\b/i, /\bwhole foods\b/i, /\btrader joe'?s?\b/i, /\bsafeway\b/i, /\bkroger\b/i, /\bcostco\b/i, /\bsupermarket\b/i, /\bmarket\b/i]],
+  ['Dining', [/\brestaurants?\b/i, /\bcoffee\b/i, /\bstarbucks\b/i, /\bmcdonald'?s?\b/i, /\bchipotle\b/i, /\bdoordash\b/i, /\buber eats\b/i, /\bgrubhub\b/i, /\bcafe\b/i, /\bpizza\b/i]],
+  ['Transport', [/\buber\b/i, /\blyft\b/i, /\bgas\b/i, /\bshell\b/i, /\bexxon\b/i, /\bchevron\b/i, /\bparking\b/i, /\btransit\b/i, /\bmetro\b/i, /\btrain\b/i]],
+  ['Subscription', [/\bnetflix\b/i, /\bspotify\b/i, /\bhulu\b/i, /\bdisney\b/i, /\bamazon prime\b/i, /\bapple music\b/i, /\byoutube\b/i, /\bsubscription\b/i, /\bannual plan\b/i]],
+  ['Shopping', [/\bamazon\b/i, /\btarget\b/i, /\bwalmart\b/i, /\bbest buy\b/i, /\bclothing\b/i, /\bstores?\b/i, /\bshops?\b/i]],
+  ['Entertainment', [/\bmovies?\b/i, /\btheater\b/i, /\bconcerts?\b/i, /\btickets?\b/i, /\bsteam\b/i, /\bplaystation\b/i, /\bxbox\b/i, /\bnintendo\b/i]],
+  ['Transfer', [/\btransfer\b/i, /\bzelle\b/i, /\bvenmo\b/i, /\bpaypal\b/i, /\bwire\b/i]]
+];
+
 export function categorizeTransaction(description) {
   if (!description) return 'Other';
-  // Pad with spaces for whole-word matching of short keywords like "fee"
-  const d = ' ' + description.toLowerCase() + ' ';
-
-  // Order matters: more specific categories come first.
-  // Subscription before Shopping so "Amazon Prime" matches Subscription, not Shopping.
-  const categories = {
-    'Rent/Mortgage': ['rent', 'mortgage', 'landlord', 'property management', 'hoa'],
-    'Income': ['payroll', 'salary', 'deposit', 'payment received', 'refund', 'interest', 'dividend'],
-    'Fees': [' fee ', 'charge', 'penalty', 'overdraft', 'atm fee', 'late fee', 'service charge', 'annual fee', 'maintenance fee', 'surcharge'],
-    'Utilities': ['electric', 'water', 'gas company', 'internet', 'comcast', 'verizon', 'at&t', 'utility', 'power'],
-    'Health': ['pharmacy', 'cvs', 'walgreens', 'doctor', 'hospital', 'gym', 'fitness', 'medical', 'dental'],
-    'Groceries': ['grocery', 'whole foods', 'trader joe', 'safeway', 'kroger', 'costco', 'supermarket', 'market'],
-    'Dining': ['restaurant', 'coffee', 'starbucks', 'mcdonald', 'chipotle', 'doordash', 'uber eats', 'grubhub', 'cafe', 'pizza'],
-    'Transport': ['uber', 'lyft', 'gas', 'shell', 'exxon', 'chevron', 'parking', 'transit', 'metro', 'train'],
-    'Subscription': ['netflix', 'spotify', 'hulu', 'disney', 'amazon prime', 'apple music', 'youtube', 'subscription', 'annual plan'],
-    'Shopping': ['amazon', 'target', 'walmart', 'best buy', 'clothing', 'store', 'shop'],
-    'Entertainment': ['movie', 'theater', 'concert', 'ticket', 'steam', 'playstation', 'xbox', 'nintendo'],
-    'Transfer': ['transfer', 'zelle', 'venmo', 'paypal', 'wire']
-  };
-
-  for (const [cat, keywords] of Object.entries(categories)) {
-    if (keywords.some(kw => d.includes(kw))) return cat;
+  for (const [cat, patterns] of CATEGORY_PATTERNS) {
+    if (patterns.some(re => re.test(description))) return cat;
   }
   return 'Other';
 }

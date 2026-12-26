@@ -426,3 +426,74 @@ describe('CSV column mapping: Transaction Date collision (audit fix)', () => {
     assert.equal(transactions[0].amount, -25.00);
   });
 });
+
+// ---------- Regression tests for Tough Judge P1 CSV hardening ----------
+
+describe('CSV parser hardening: sign negation, split columns, currencies, strict validation', () => {
+  test('negates positive amounts when type is debit, dr, or withdrawal', () => {
+    const csv = [
+      'date,description,amount,type',
+      '2025-01-01,Coffee,5.50,debit',
+      '2025-01-02,Gym,40.00,DR',
+      '2025-01-03,ATM Cash,100.00,Withdrawal',
+      '2025-01-04,Payroll,2000.00,credit'
+    ].join('\n');
+    const { transactions, errors } = parseCSV(csv);
+    assert.equal(errors.length, 0);
+    assert.equal(transactions.length, 4);
+    assert.equal(transactions[0].amount, -5.50);
+    assert.equal(transactions[1].amount, -40.00);
+    assert.equal(transactions[2].amount, -100.00);
+    assert.equal(transactions[3].amount, 2000.00);
+  });
+
+  test('supports split Debit and Credit columns without an Amount column', () => {
+    const csv = [
+      'Date,Description,Debit,Credit',
+      '2025-01-01,Payroll,,3200.00',
+      '2025-01-02,Whole Foods,85.40,',
+      '2025-01-03,Refund,,15.00'
+    ].join('\n');
+    const { transactions, errors } = parseCSV(csv);
+    assert.equal(errors.length, 0);
+    assert.equal(transactions.length, 3);
+    assert.equal(transactions[0].amount, 3200.00);
+    assert.equal(transactions[1].amount, -85.40);
+    assert.equal(transactions[2].amount, 15.00);
+  });
+
+  test('parses EUR, GBP, JPY, INR currency symbols and trailing minus', () => {
+    assert.equal(parseAmount('€42.50'), 42.50);
+    assert.equal(parseAmount('-£120.00'), -120.00);
+    assert.equal(parseAmount('¥5,000'), 5000);
+    assert.equal(parseAmount('₹1,250.75'), 1250.75);
+    assert.equal(parseAmount('50.00-'), -50.00);
+    assert.equal(parseAmount('$125.50-'), -125.50);
+  });
+
+  test('strict amount regex rejects trailing garbage like 12.34abc', () => {
+    assert.equal(parseAmount('12.34abc'), null);
+    assert.equal(parseAmount('12.34.56'), null);
+    assert.equal(parseAmount('$'), null);
+  });
+
+  test('calendar round-trip rejects invalid dates like 2025-02-31', () => {
+    assert.equal(parseDate('2025-02-31'), null);
+    assert.equal(parseDate('2025-02-29'), null);
+    assert.equal(parseDate('2025-04-31'), null);
+    assert.equal(parseDate('02/31/2025'), null);
+    // Valid leap day passes
+    const leap = parseDate('2024-02-29');
+    assert.ok(leap instanceof Date);
+    assert.equal(leap.getMonth(), 1);
+    assert.equal(leap.getDate(), 29);
+  });
+
+  test('word-boundary category regexes avoid false substring matches', () => {
+    assert.notEqual(categorizeTransaction('Different Vendor'), 'Rent/Mortgage');
+    assert.notEqual(categorizeTransaction('Las Vegas Hotel'), 'Transport');
+    assert.notEqual(categorizeTransaction('Restore Backup Service'), 'Shopping');
+    assert.notEqual(categorizeTransaction('Online Training Course'), 'Transport');
+    assert.notEqual(categorizeTransaction('Current Account Misc'), 'Rent/Mortgage');
+  });
+});

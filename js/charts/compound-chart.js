@@ -21,9 +21,59 @@ function svgEl(tag, attrs = {}) {
  */
 function fmt(n) {
   const abs = Math.abs(n);
-  if (abs >= 1000000) return `$${(n / 1000000).toFixed(1)}M`;
-  if (abs >= 10000) return `$${(n / 1000).toFixed(0)}k`;
-  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(1)}M`;
+  if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(0)}k`;
+  return `${sign}$${abs.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+function fmtFull(n) {
+  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+}
+
+function createTooltip(container) {
+  const tip = document.createElement('div');
+  tip.className = 'chart-tooltip';
+  container.appendChild(tip);
+  return tip;
+}
+
+function showTooltip(tip, container, event, title, rows) {
+  tip.textContent = '';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'chart-tooltip-title';
+  titleEl.textContent = title;
+  tip.appendChild(titleEl);
+  for (const row of rows) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'chart-tooltip-row';
+    rowEl.textContent = row;
+    tip.appendChild(rowEl);
+  }
+  tip.classList.add('visible');
+  const rect = container.getBoundingClientRect();
+  const x = event.clientX - rect.left + container.scrollLeft;
+  const y = event.clientY - rect.top + container.scrollTop;
+  const tipW = tip.offsetWidth || 170;
+  const left = Math.max(8, Math.min(x + 12, container.scrollWidth - tipW - 8));
+  const top = Math.max(8, y - tip.offsetHeight - 12);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideTooltip(tip) {
+  tip.classList.remove('visible');
+}
+
+function appendLegendItem(legend, swatchStyle, labelText) {
+  const div = document.createElement('div');
+  div.className = 'legend-item';
+  const swatch = document.createElement('span');
+  swatch.className = 'legend-swatch';
+  swatch.setAttribute('style', swatchStyle);
+  div.appendChild(swatch);
+  div.appendChild(document.createTextNode(labelText));
+  legend.appendChild(div);
 }
 
 /**
@@ -48,6 +98,8 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
 
   container.innerHTML = '';
   if (!yearlyBands || yearlyBands.length === 0) return;
+
+  const tooltip = createTooltip(container);
 
   const pad = { top: 24, right: 24, bottom: 48, left: 72 };
   const chartW = width - pad.left - pad.right;
@@ -74,7 +126,8 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
   const paddedMax = maxVal + range * 0.05;
   const paddedMin = Math.min(0, minVal - range * 0.05);
 
-  const xScale = (year) => pad.left + (year / data[data.length - 1].year) * chartW;
+  const maxYear = data[data.length - 1].year || 1;
+  const xScale = (year) => pad.left + (year / maxYear) * chartW;
   const yScale = (v) => pad.top + chartH - ((v - paddedMin) / (paddedMax - paddedMin)) * chartH;
 
   const svg = svgEl('svg', {
@@ -104,8 +157,8 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
   }
 
   // X-axis year labels
-  const yearStep = Math.ceil(data[data.length - 1].year / 10);
-  for (let y = 0; y <= data[data.length - 1].year; y += yearStep) {
+  const yearStep = Math.max(1, Math.ceil(maxYear / 10));
+  for (let y = 0; y <= maxYear; y += yearStep) {
     const x = xScale(y);
     const label = svgEl('text', {
       x, y: height - pad.bottom + 20,
@@ -194,18 +247,61 @@ export function renderCompoundFanChart(container, yearlyBands, options = {}) {
   p50Label.textContent = `P50 ${fmt(last[p50Key])}`;
   svg.appendChild(p50Label);
 
+  // Interactive hover strips per year
+  const detMap = new Map((deterministicLine || []).map(d => [d.year, d.value]));
+  const hoverLine = svgEl('line', {
+    x1: 0, y1: pad.top, x2: 0, y2: pad.top + chartH,
+    stroke: 'var(--text-tertiary)', 'stroke-width': 1, 'stroke-dasharray': '3 3',
+    opacity: 0
+  });
+  svg.appendChild(hoverLine);
+
+  const stepW = chartW / Math.max(1, data.length - 1);
+  data.forEach((d) => {
+    const cx = xScale(d.year);
+    const stripX = Math.max(pad.left, cx - stepW / 2);
+    const stripW = Math.min(width - pad.right, cx + stepW / 2) - stripX;
+    const hit = svgEl('rect', {
+      x: stripX,
+      y: pad.top,
+      width: Math.max(stripW, 4),
+      height: chartH,
+      fill: 'transparent',
+      style: 'cursor: crosshair;'
+    });
+    const rows = [
+      `P90 (Optimistic): ${fmtFull(d[p90Key])}`,
+      `P50 (Median): ${fmtFull(d[p50Key])}`,
+      `P10 (Conservative): ${fmtFull(d[p10Key])}`
+    ];
+    if (detMap.has(d.year)) {
+      rows.push(`${deterministicLabel}: ${fmtFull(detMap.get(d.year))}`);
+    }
+    hit.addEventListener('mousemove', (e) => {
+      hoverLine.setAttribute('x1', cx);
+      hoverLine.setAttribute('x2', cx);
+      hoverLine.setAttribute('opacity', '0.7');
+      showTooltip(tooltip, container, e, `Year ${d.year}${showReal ? ' (Real)' : ''}`, rows);
+    });
+    hit.addEventListener('mouseleave', () => {
+      hoverLine.setAttribute('opacity', '0');
+      hideTooltip(tooltip);
+    });
+    svg.appendChild(hit);
+  });
+
   container.appendChild(svg);
 
   // Legend
   const legend = document.createElement('div');
   legend.className = 'chart-legend';
-  legend.innerHTML = `
-    <div class="legend-item"><span class="legend-swatch" style="background:var(--chart-band);border:1px solid var(--chart-p50)"></span>P10-P90 Range</div>
-    <div class="legend-item"><span class="legend-swatch" style="background:var(--chart-p50)"></span>P50 (Median)</div>
-    <div class="legend-item"><span class="legend-swatch" style="background:var(--chart-p10)"></span>P10 (Conservative)</div>
-    <div class="legend-item"><span class="legend-swatch" style="background:var(--chart-p90)"></span>P90 (Optimistic)</div>
-    ${deterministicLine ? `<div class="legend-item"><span class="legend-swatch" style="background:var(--warning)"></span>${deterministicLabel}</div>` : ''}
-  `;
+  appendLegendItem(legend, 'background:var(--chart-band);border:1px solid var(--chart-p50)', 'P10-P90 Range');
+  appendLegendItem(legend, 'background:var(--chart-p50)', 'P50 (Median)');
+  appendLegendItem(legend, 'background:var(--chart-p10)', 'P10 (Conservative)');
+  appendLegendItem(legend, 'background:var(--chart-p90)', 'P90 (Optimistic)');
+  if (deterministicLine) {
+    appendLegendItem(legend, 'background:var(--warning)', deterministicLabel);
+  }
   container.appendChild(legend);
 }
 
@@ -221,16 +317,20 @@ export function renderComparisonChart(container, series, options = {}) {
   container.innerHTML = '';
   if (!series || series.length === 0) return;
 
+  const tooltip = createTooltip(container);
+
   const pad = { top: 24, right: 24, bottom: 48, left: 72 };
   const chartW = width - pad.left - pad.right;
   const chartH = height - pad.top - pad.bottom;
 
   const allPoints = series.flatMap(s => s.points);
-  const maxYear = Math.max(...allPoints.map(p => p.year));
+  if (allPoints.length === 0) return;
+  const maxYear = Math.max(...allPoints.map(p => p.year), 0);
+  const safeMaxYear = maxYear || 1;
   const maxVal = Math.max(...allPoints.map(p => p.value), 1);
   const minVal = Math.min(...allPoints.map(p => p.value), 0);
 
-  const xScale = (year) => pad.left + (year / maxYear) * chartW;
+  const xScale = (year) => pad.left + (year / safeMaxYear) * chartW;
   const yScale = (v) => pad.top + chartH - ((v - minVal) / (maxVal - minVal || 1)) * chartH;
 
   const svg = svgEl('svg', {
@@ -257,7 +357,7 @@ export function renderComparisonChart(container, series, options = {}) {
   }
 
   // Year labels
-  const yearStep = Math.ceil(maxYear / 10);
+  const yearStep = Math.max(1, Math.ceil(safeMaxYear / 10));
   for (let y = 0; y <= maxYear; y += yearStep) {
     const label = svgEl('text', {
       x: xScale(y), y: height - pad.bottom + 20,
@@ -282,24 +382,65 @@ export function renderComparisonChart(container, series, options = {}) {
 
     // End dot
     const last = s.points[s.points.length - 1];
-    const dot = svgEl('circle', {
-      cx: xScale(last.year), cy: yScale(last.value), r: 5,
-      fill: s.color, stroke: 'var(--bg-secondary)', 'stroke-width': 2
-    });
-    dot.appendChild(svgEl('title', {})).textContent = `${s.name}: ${fmt(last.value)}`;
-    svg.appendChild(dot);
+    if (last) {
+      const dot = svgEl('circle', {
+        cx: xScale(last.year), cy: yScale(last.value), r: 5,
+        fill: s.color, stroke: 'var(--bg-secondary)', 'stroke-width': 2
+      });
+      dot.appendChild(svgEl('title', {})).textContent = `${s.name}: ${fmt(last.value)}`;
+      svg.appendChild(dot);
+    }
   }
+
+  // Interactive hover strips per year across all series
+  const years = [...new Set(allPoints.map(p => p.year))].sort((a, b) => a - b);
+  const seriesMaps = series.map(s => ({
+    name: s.name,
+    map: new Map(s.points.map(p => [p.year, p.value]))
+  }));
+  const hoverLine = svgEl('line', {
+    x1: 0, y1: pad.top, x2: 0, y2: pad.top + chartH,
+    stroke: 'var(--text-tertiary)', 'stroke-width': 1, 'stroke-dasharray': '3 3',
+    opacity: 0
+  });
+  svg.appendChild(hoverLine);
+
+  const stepW = chartW / Math.max(1, years.length - 1);
+  years.forEach((yr) => {
+    const cx = xScale(yr);
+    const stripX = Math.max(pad.left, cx - stepW / 2);
+    const stripW = Math.min(width - pad.right, cx + stepW / 2) - stripX;
+    const hit = svgEl('rect', {
+      x: stripX,
+      y: pad.top,
+      width: Math.max(stripW, 4),
+      height: chartH,
+      fill: 'transparent',
+      style: 'cursor: crosshair;'
+    });
+    const rows = seriesMaps
+      .filter(sm => sm.map.has(yr))
+      .map(sm => `${sm.name}: ${fmtFull(sm.map.get(yr))}`);
+    hit.addEventListener('mousemove', (e) => {
+      hoverLine.setAttribute('x1', cx);
+      hoverLine.setAttribute('x2', cx);
+      hoverLine.setAttribute('opacity', '0.7');
+      showTooltip(tooltip, container, e, `Year ${yr}`, rows);
+    });
+    hit.addEventListener('mouseleave', () => {
+      hoverLine.setAttribute('opacity', '0');
+      hideTooltip(tooltip);
+    });
+    svg.appendChild(hit);
+  });
 
   container.appendChild(svg);
 
-  // Legend
+  // Legend (safe DOM construction)
   const legend = document.createElement('div');
   legend.className = 'chart-legend';
   for (const s of series) {
-    const div = document.createElement('div');
-    div.className = 'legend-item';
-    div.innerHTML = `<span class="legend-swatch" style="background:${s.color}"></span>${s.name}`;
-    legend.appendChild(div);
+    appendLegendItem(legend, `background:${s.color}`, s.name);
   }
   container.appendChild(legend);
 }

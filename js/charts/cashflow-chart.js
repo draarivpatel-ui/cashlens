@@ -43,6 +43,40 @@ export function formatCurrencyFull(n) {
   return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
 
+function createTooltip(container) {
+  const tip = document.createElement('div');
+  tip.className = 'chart-tooltip';
+  container.appendChild(tip);
+  return tip;
+}
+
+function showTooltip(tip, container, event, title, rows) {
+  tip.textContent = '';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'chart-tooltip-title';
+  titleEl.textContent = title;
+  tip.appendChild(titleEl);
+  for (const row of rows) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'chart-tooltip-row';
+    rowEl.textContent = row;
+    tip.appendChild(rowEl);
+  }
+  tip.classList.add('visible');
+  const rect = container.getBoundingClientRect();
+  const x = event.clientX - rect.left + container.scrollLeft;
+  const y = event.clientY - rect.top + container.scrollTop;
+  const tipW = tip.offsetWidth || 160;
+  const left = Math.max(8, Math.min(x + 12, container.scrollWidth - tipW - 8));
+  const top = Math.max(8, y - tip.offsetHeight - 12);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideTooltip(tip) {
+  tip.classList.remove('visible');
+}
+
 /**
  * Render a cash-flow forecast chart.
  * @param {HTMLElement} container - DOM element to render into
@@ -59,6 +93,8 @@ export function renderCashFlowChart(container, projections, options = {}) {
 
   container.innerHTML = '';
   if (!projections || projections.length === 0) return;
+
+  const tooltip = createTooltip(container);
 
   const pad = { top: 24, right: 24, bottom: 48, left: 64 };
   const chartW = width - pad.left - pad.right;
@@ -176,7 +212,7 @@ export function renderCashFlowChart(container, projections, options = {}) {
     'stroke-linecap': 'round'
   }));
 
-  // Balance dots
+  // Balance dots + interactive month hover zones
   projections.forEach((p, i) => {
     const cx = pad.left + barWidth * i + barWidth / 2;
     const cy = yScale(p.balance);
@@ -188,6 +224,30 @@ export function renderCashFlowChart(container, projections, options = {}) {
     });
     dot.appendChild(svgEl('title', {})).textContent = `${p.monthName} Balance: ${formatCurrencyFull(p.balance)}`;
     svg.appendChild(dot);
+
+    const hit = svgEl('rect', {
+      x: pad.left + barWidth * i,
+      y: pad.top,
+      width: barWidth,
+      height: chartH,
+      fill: 'transparent',
+      style: 'cursor: crosshair;'
+    });
+    const tipRows = [
+      `Income: ${formatCurrencyFull(p.income)}`,
+      `Expenses: ${formatCurrencyFull(p.expenses)}`,
+      `Net: ${formatCurrencyFull(p.net)}`,
+      `Balance: ${formatCurrencyFull(p.balance)}`
+    ];
+    hit.addEventListener('mousemove', (e) => {
+      dot.setAttribute('r', '6');
+      showTooltip(tooltip, container, e, p.monthName, tipRows);
+    });
+    hit.addEventListener('mouseleave', () => {
+      dot.setAttribute('r', '4');
+      hideTooltip(tooltip);
+    });
+    svg.appendChild(hit);
   });
 
   container.appendChild(svg);

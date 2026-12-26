@@ -21,7 +21,6 @@
         </svg>
         <div class="brand-text">
           <h1>CashLens</h1>
-          <span class="tagline">Offline FinTech Intelligence</span>
         </div>
       </div>
       <div class="header-actions">
@@ -53,7 +52,6 @@
     <section class="step-panel active" id="step1" aria-labelledby="step1-title">
       <div class="panel-header">
         <h2 id="step1-title">Choose Your Financial Data</h2>
-        <p class="panel-subtitle">Pick a realistic preset or upload your own bank CSV. Everything runs locally in your browser.</p>
       </div>
 
       <div class="preset-grid" id="presetGrid">
@@ -65,7 +63,7 @@
           <svg viewBox="0 0 24 24" width="48" height="48" aria-hidden="true" class="upload-icon"><path d="M12 16V4m0 0L7 9m5-5l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
           <h3>Upload Your Own CSV</h3>
           <p>Drag and drop a bank or card statement, or click to browse.</p>
-          <p class="upload-hint">Expected columns: <code>date, description, amount</code> (category and type optional)</p>
+          <p class="upload-hint">Expected columns: <code>date, description, amount</code> (category, type, or split debit/credit supported)</p>
           <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden>
           <div class="upload-actions">
             <button class="btn btn-secondary" id="browseBtn">Browse Files</button>
@@ -74,9 +72,12 @@
         </div>
       </div>
 
+      <div class="callout callout-danger hidden" id="uploadError" role="alert"></div>
+
       <div class="data-summary hidden" id="dataSummary">
         <h3>Data Loaded</h3>
         <div class="summary-grid" id="dataSummaryGrid"></div>
+        <div class="step1-preview" id="step1Preview"></div>
         <button class="btn btn-primary" id="analyzeBtn">Analyze My Finances</button>
       </div>
     </section>
@@ -85,7 +86,6 @@
     <section class="step-panel" id="step2" aria-labelledby="step2-title">
       <div class="panel-header">
         <h2 id="step2-title">Subscription Creep Detector</h2>
-        <p class="panel-subtitle">Recurring charges, price hikes, duplicate billing, and fee leaks, all found automatically.</p>
       </div>
       <div id="step2Content"></div>
     </section>
@@ -94,7 +94,6 @@
     <section class="step-panel" id="step3" aria-labelledby="step3-title">
       <div class="panel-header">
         <h2 id="step3-title">12-Month Cash-Flow Forecast</h2>
-        <p class="panel-subtitle">Projected balance, minimum trough, and emergency fund runway.</p>
       </div>
       <div id="step3Content"></div>
     </section>
@@ -103,7 +102,6 @@
     <section class="step-panel" id="step4" aria-labelledby="step4-title">
       <div class="panel-header">
         <h2 id="step4-title">Debt Payoff: Snowball vs Avalanche</h2>
-        <p class="panel-subtitle">See exactly which strategy saves more interest and time.</p>
       </div>
       <div id="step4Content"></div>
     </section>
@@ -112,7 +110,6 @@
     <section class="step-panel" id="step5" aria-labelledby="step5-title">
       <div class="panel-header">
         <h2 id="step5-title">Compound Goal Simulator</h2>
-        <p class="panel-subtitle">Real-return projections with inflation, HYSA vs index funds, and P10/P50/P90 confidence bands.</p>
       </div>
       <div id="step5Content"></div>
     </section>
@@ -121,7 +118,6 @@
     <section class="step-panel" id="step6" aria-labelledby="step6-title">
       <div class="panel-header">
         <h2 id="step6-title">Export Your Financial Summary</h2>
-        <p class="panel-subtitle">Download your complete analysis as CSV or JSON.</p>
       </div>
       <div id="step6Content"></div>
     </section>

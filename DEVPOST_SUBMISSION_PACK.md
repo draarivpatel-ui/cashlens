@@ -53,12 +53,12 @@ CashLens is a fully offline static web app that turns raw bank CSV statements in
 - Hand-built interactive SVG charts (cash-flow bars, category donut, compound fan chart).
 - Light and dark theme with responsive layout at 390px and 1280px.
 - Service worker enables full offline functionality after first visit.
-- 369 unit tests across 57 suites, all passing.
+- 396 unit tests across 62 suites, all passing.
 - Automated check script validates syntax, zero external URLs, and required files.
 
 ### Verification
 
-- Test count: 369 tests, 57 suites, 369 passed, 0 failed.
+- Test count: 396 tests, 62 suites, 396 passed, 0 failed.
 - Check count: 35 checks passed, 0 errors, 0 warnings.
 - All JavaScript files pass syntax validation.
 - Zero external runtime URLs confirmed by automated scan.
