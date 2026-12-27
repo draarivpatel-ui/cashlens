@@ -14,7 +14,7 @@ https://github.com/draarivpatel-ui/cashlens
 
 ## Demo Video
 
-https://youtu.be/titYI2LvFxw
+https://youtu.be/-GAfl25E83s
 
 ## Features
 

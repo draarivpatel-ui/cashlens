@@ -20,7 +20,7 @@ https://github.com/draarivpatel-ui/cashlens
 
 ## Demo Video URL
 
-https://youtu.be/titYI2LvFxw
+https://youtu.be/-GAfl25E83s
 
 ## Short Description (280 characters)
 
